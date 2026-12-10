@@ -1,0 +1,66 @@
+{
+  "name": "docs",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-05-15",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "no_bundle": true,
+  "rules": [
+    {
+      "type": "ESModule",
+      "globs": [
+        "**/*.js",
+        "**/*.mjs"
+      ]
+    }
+  ],
+  "assets": {
+    "directory": "dist/client"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "yunhe-docs-db",
+      "database_id": "a9067e9a-0992-43b2-ba83-f6d8fd387280"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  },
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "yunhe-docs-files"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "REALTIME",
+        "class_name": "RealtimeHub"
+      },
+      {
+        "name": "PDF_QUEUE",
+        "class_name": "PdfQueue"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "realtime-v1",
+      "new_sqlite_classes": [
+        "RealtimeHub"
+      ]
+    },
+    {
+      "tag": "pdf-queue-v1",
+      "new_sqlite_classes": [
+        "PdfQueue"
+      ]
+    }
+  ],
+  "browser": {
+    "binding": "BROWSER"
+  }
+}

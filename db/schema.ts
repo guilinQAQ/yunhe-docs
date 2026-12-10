@@ -1,0 +1,203 @@
+import { sql } from "drizzle-orm";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  activeWorkspaceId: text("active_workspace_id"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const workspaces = sqliteTable("workspaces", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const memberships = sqliteTable("memberships", {
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: text("role", { enum: ["owner", "editor", "viewer"] }).notNull(),
+  joinedAt: text("joined_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.workspaceId, t.userId] }), index("memberships_user_idx").on(t.userId)]);
+
+export const files = sqliteTable("files", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  parentId: text("parent_id"),
+  name: text("name").notNull(),
+  kind: text("kind", { enum: ["folder", "file"] }).notNull(),
+  mime: text("mime").notNull().default(""),
+  size: integer("size").notNull().default(0),
+  objectKey: text("object_key"),
+  ownerId: text("owner_id").notNull().references(() => users.id),
+  trashed: integer("trashed", { mode: "boolean" }).notNull().default(false),
+  trashGroup: text("trash_group"),
+  version: integer("version").notNull().default(1),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (t) => [index("files_workspace_idx").on(t.workspaceId), index("files_parent_idx").on(t.parentId), uniqueIndex("files_active_name_idx").on(t.workspaceId, sql`coalesce(${t.parentId}, '')`, sql`${t.name} COLLATE NOCASE`).where(sql`${t.trashed} = 0`)]);
+
+export const stars = sqliteTable("stars", {
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.fileId, t.userId] })]);
+
+export const comments = sqliteTable("comments", {
+  id: text("id").primaryKey(),
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id),
+  body: text("body").notNull(),
+  parentId: text("parent_id"),
+  resolvedAt: text("resolved_at"),
+  anchorText: text("anchor_text"),
+  createdAt: text("created_at").notNull(),
+}, (t) => [index("comments_file_idx").on(t.fileId), index("comments_parent_idx").on(t.parentId)]);
+
+export const activities = sqliteTable("activities", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id),
+  action: text("action").notNull(),
+  target: text("target").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (t) => [index("activities_workspace_idx").on(t.workspaceId, t.createdAt)]);
+
+export const invites = sqliteTable("invites", {
+  tokenHash: text("token_hash").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  role: text("role", { enum: ["editor", "viewer"] }).notNull(),
+  createdBy: text("created_by").notNull().references(() => users.id),
+  createdAt: text("created_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+}, (t) => [index("invites_workspace_idx").on(t.workspaceId)]);
+
+export const documentUpdates = sqliteTable("document_updates", {
+  seq: integer("seq").primaryKey({ autoIncrement: true }),
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  updateId: text("update_id").notNull(),
+  payload: text("payload").notNull(),
+  authorId: text("author_id").notNull().references(() => users.id),
+  createdAt: text("created_at").notNull(),
+}, t => [uniqueIndex("document_updates_identity_idx").on(t.fileId, t.updateId), index("document_updates_cursor_idx").on(t.fileId, t.seq)]);
+
+export const documentVersions = sqliteTable("document_versions", {
+  id: text("id").primaryKey(),
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  content: text("content").notNull(),
+  chars: integer("chars").notNull().default(0),
+  kind: text("kind", { enum: ["manual", "auto"] }).notNull().default("manual"),
+  label: text("label"),
+  createdBy: text("created_by").notNull().references(() => users.id),
+  createdAt: text("created_at").notNull(),
+}, t => [index("document_versions_file_idx").on(t.fileId, t.createdAt)]);
+
+export const documentImages = sqliteTable("document_images", {
+  id: text("id").primaryKey(),
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  workspaceId: text("workspace_id").notNull(),
+  objectKey: text("object_key").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull().default(0),
+  name: text("name").notNull().default(""),
+  createdBy: text("created_by").notNull().references(() => users.id),
+  createdAt: text("created_at").notNull(),
+}, t => [index("document_images_file_idx").on(t.fileId)]);
+
+export const notifications = sqliteTable("notifications", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  workspaceId: text("workspace_id").notNull(),
+  fileId: text("file_id").notNull(),
+  commentId: text("comment_id").notNull(),
+  actorId: text("actor_id").notNull(),
+  kind: text("kind").notNull(),
+  preview: text("preview").notNull(),
+  readAt: text("read_at"),
+  createdAt: text("created_at").notNull(),
+}, (t) => [index("notifications_user_idx").on(t.userId, t.createdAt)]);
+
+export const shareLinks = sqliteTable("share_links", {
+  tokenHash: text("token_hash").primaryKey(),
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  workspaceId: text("workspace_id").notNull(),
+  role: text("role").notNull().default("viewer"),
+  createdBy: text("created_by").notNull().references(() => users.id),
+  expiresAt: text("expires_at"),
+  passwordHash: text("password_hash"),
+  createdAt: text("created_at").notNull(),
+}, t => [index("share_links_file_idx").on(t.fileId)]);
+
+export const userCredentials = sqliteTable("user_credentials", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  passwordHash: text("password_hash").notNull(),
+  salt: text("salt").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const sessions = sqliteTable("sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: text("created_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+}, t => [index("sessions_user_idx").on(t.userId), index("sessions_expiry_idx").on(t.expiresAt)]);
+
+export const fileGrants = sqliteTable("file_grants", {
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: text("role", { enum: ["editor"] }).notNull().default("editor"),
+  createdAt: text("created_at").notNull(),
+}, t => [primaryKey({ columns: [t.fileId, t.userId] }), index("file_grants_user_idx").on(t.userId)]);
+
+export const documentPresence = sqliteTable("document_presence", {
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  clientId: text("client_id").notNull(),
+  lastSeen: text("last_seen").notNull(),
+  selectionFrom: integer("selection_from"),
+  selectionTo: integer("selection_to"),
+}, t => [primaryKey({ columns: [t.fileId,t.userId,t.clientId] }), index("document_presence_seen_idx").on(t.fileId,t.lastSeen)]);
+
+export const sheets = sqliteTable("sheets", {
+  fileId: text("file_id").primaryKey().references(() => files.id, { onDelete: "cascade" }),
+  cols: integer("cols").notNull().default(12),
+  rows: integer("rows").notNull().default(30),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const sheetCells = sqliteTable("sheet_cells", {
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  cell: text("cell").notNull(),
+  value: text("value").notNull().default(""),
+  bold: integer("bold").notNull().default(0),
+  italic: integer("italic").notNull().default(0),
+  color: text("color"),
+  background: text("background"),
+  align: text("align").notNull().default("left"),
+  numberFormat: text("number_format").notNull().default("general"),
+  border: integer("border").notNull().default(0),
+  updatedAt: text("updated_at").notNull(),
+}, t => [primaryKey({ columns: [t.fileId, t.cell] }), index("sheet_cells_file_idx").on(t.fileId)]);
+
+export const sheetMerges = sqliteTable("sheet_merges", {
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  startCell: text("start_cell").notNull(),
+  endCell: text("end_cell").notNull(),
+  createdAt: text("created_at").notNull(),
+}, t => [primaryKey({ columns: [t.fileId, t.startCell] }), index("sheet_merges_file_idx").on(t.fileId)]);
+
+export const sheetPages = sqliteTable("sheet_pages", {
+  id: text("id").primaryKey(),
+  fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  position: integer("position").notNull().default(0),
+  cols: integer("cols").notNull().default(12),
+  rows: integer("rows").notNull().default(30),
+  updatedAt: text("updated_at").notNull(),
+  conditional: text("conditional").notNull().default("[]"),
+  validations: text("validations").notNull().default("[]"),
+  charts: text("charts").notNull().default("[]"),
+  pivot: text("pivot").notNull().default(""),
+}, (t) => [uniqueIndex("sheet_pages_file_name_idx").on(t.fileId, sql`${t.name} COLLATE NOCASE`), index("sheet_pages_file_idx").on(t.fileId, t.position)]);

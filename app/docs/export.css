@@ -1,0 +1,16 @@
+.doc-export-modal{width:480px;max-width:100%;background:#fff;padding:25px;border-radius:12px;box-shadow:0 20px 70px #193e352b}.doc-export-modal header{display:flex;align-items:center;justify-content:space-between}.doc-export-modal h2{font-size:19px;font-weight:600;color:#385846}.doc-export-modal header button{color:#879b90}.doc-export-modal>p{font-size:12px;line-height:1.8;color:#83958a;margin:12px 0 20px;overflow-wrap:anywhere}.export-choice{display:flex;width:100%;align-items:center;text-align:left;gap:15px;border:1px solid #e3ebe6;border-radius:8px;padding:16px;margin-bottom:10px;color:#408063;background:#fff}.export-choice:hover{background:#f4f9f6;border-color:#b7d1c2}.export-choice>svg{flex-shrink:0}.export-choice>span{display:flex;flex-direction:column;gap:5px}.export-choice strong{font-size:13px;font-weight:500;color:#476253}.export-choice small,.export-footnote{font-size:11px;color:#8a9d91;line-height:1.7}.export-footnote{display:block;margin-top:18px}.export-draft-note{background:#fff8e8;color:#9d793b;font-size:12px;line-height:1.7;padding:10px 12px;border-radius:6px;margin-bottom:15px}
+.export-error{background:#fff1f0;color:#b44b3e;font-size:12px;line-height:1.7;padding:10px 12px;border-radius:6px;margin-bottom:15px}
+.export-choice:disabled{opacity:.65;cursor:not-allowed}
+.export-choice:disabled:hover{background:#fff;border-color:#e3ebe6}
+.doc-modal-overlay{grid-template-columns:minmax(0,1fr)}
+.doc-export-modal,.doc-share-modal{min-width:0;max-height:calc(100dvh - 40px);overflow:auto}
+.export-choice>span{min-width:0;overflow-wrap:anywhere}
+@media(max-width:560px){.doc-export-modal{padding:20px}.export-choice{gap:12px;padding:13px}}
+@media print{
+  html,body{background:#fff!important;height:auto!important;overflow:visible!important}
+  .document-header,.document-menu,.format-toolbar,.document-warning,.document-outline,.document-comments,.document-statusbar,.paper-bottom,.document-notice,.doc-modal-overlay,.link-editor-overlay,.document-find-panel{display:none!important}
+  .document-app,.document-workarea,.document-canvas{display:block!important;height:auto!important;min-height:0!important;overflow:visible!important;padding:0!important;margin:0!important;background:#fff!important}
+  .document-paper{max-width:none!important;width:100%!important;min-height:0!important;border:0!important;box-shadow:none!important;padding:0!important;margin:0!important;font-size:11pt!important}
+  .document-prose{min-height:0!important}.document-prose h1,.document-prose h2,.document-prose h3{break-after:avoid}.document-prose pre,.document-prose blockquote{break-inside:avoid}.document-prose p.is-editor-empty:first-child::before{display:none}
+  @page{size:A4;margin:20mm}
+}

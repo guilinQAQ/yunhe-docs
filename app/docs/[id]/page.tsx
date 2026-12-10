@@ -1,0 +1,237 @@
+"use client";
+import {use, useCallback,useEffect,useRef,useState} from "react";
+import {EditorContent,useEditor,useEditorState} from "@tiptap/react";
+import {Extension} from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import Collaboration from "@tiptap/extension-collaboration";
+import Placeholder from "@tiptap/extension-placeholder";
+import {AlignCenter,AlignLeft,AlignRight,ArrowLeft,Bold,Check,CheckCheck,ChevronDown,Cloud,Code,Columns3,Download,FileText,Highlighter,History,Image as ImageIcon,Italic,Link2,List,ListOrdered,LoaderCircle,Merge,MessageSquare,Palette,Quote,Redo2,RefreshCw,Rows3,Send,Search,Share2,Split,Strikethrough,Table as TableIcon,Trash2,Underline,Undo2,Users,X} from "lucide-react";
+import {TableKit} from "@tiptap/extension-table";
+import {TextStyleKit} from "@tiptap/extension-text-style";
+import Highlight from "@tiptap/extension-highlight";
+import TextAlign from "@tiptap/extension-text-align";
+import ImageExtension from "@tiptap/extension-image";
+
+// 在图片节点上记录宽度与对齐方式，协作同步和导出都会保留这些属性。
+const DocumentImage = ImageExtension.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      width: {
+        default: 100,
+        parseHTML: (element: HTMLElement) => Math.min(100, Math.max(20, Number(element.getAttribute("data-width")) || 100)),
+        renderHTML: (attributes: Record<string, unknown>) => {
+          const width = Math.min(100, Math.max(20, Number(attributes.width) || 100));
+          return { "data-width": String(width), style: "width:" + width + "%" };
+        },
+      },
+      align: {
+        default: "center",
+        parseHTML: (element: HTMLElement) => ["left", "center", "right"].includes(element.getAttribute("data-align") || "") ? element.getAttribute("data-align") : "center",
+        renderHTML: (attributes: Record<string, unknown>) => ({ "data-align": attributes.align || "center" }),
+      },
+    };
+  },
+});
+// 行距作为全局属性写入段落/标题，协作同步与 HTML 导出都会保留。
+const LineHeight = Extension.create({
+  name: "lineHeight",
+  addGlobalAttributes() {
+    return [{
+      types: ["paragraph", "heading"],
+      attributes: {
+        lineHeight: {
+          default: null,
+          parseHTML: (element: HTMLElement) => element.style.lineHeight || null,
+          renderHTML: (attributes: Record<string, unknown>) => attributes.lineHeight ? { style: "line-height:" + String(attributes.lineHeight) } : {},
+        },
+      },
+    }];
+  },
+});
+
+import {apiRequest,DocumentSync,type SyncState} from "../document-sync";
+import FindReplace from "../FindReplace";
+import LinkEditor from "../LinkEditor";
+import ExportDialog from "../ExportDialog";
+import HistoryPanel from "../HistoryPanel";
+import SharePanel from "../SharePanel";
+import NotificationBell from "../../NotificationBell";
+import RemoteCursors from "../RemoteCursors";
+import {connectRealtime,type RealtimeConnection} from "../../realtime";
+import "../editor.css";
+import "../history.css";
+type Comment={id:string;body:string;userId:string;authorName:string;parentId?:string|null;resolvedAt?:string|null;anchorText?:string|null;createdAt:string};
+export default function DocumentPage({params}:{params:Promise<{id:string}>}){const {id}=use(params);return <DocumentEditor key={id} id={id}/>;}
+function DocumentEditor({id}:{id:string}){
+ const [sync,setSync]=useState<SyncState>({ready:false,connected:false,pending:0,error:"",role:"viewer",userId:"",document:null,workspaceName:"",presence:[],savedAt:null});
+ const [engine]=useState(()=>new DocumentSync(id,setSync));
+ useEffect(()=>{void engine.start();return()=>engine.stop();},[engine]);
+ if(!sync.ready)return <div className="document-opening"><FileText size={35}/><h1>云合文档</h1><p>{sync.error||"正在读取文档与协作记录…"}</p>{sync.error?<><button onClick={engine.retry}>重试连接</button><a className="login-required" href={"/login?return_to="+encodeURIComponent("/docs/"+id)}>登录并打开</a><a href="/">返回首页</a></>:<LoaderCircle className="spin" size={22}/>}</div>;
+ return <DocumentView id={id} engine={engine} sync={sync}/>;
+}
+function DocumentView({id,engine,sync}:{id:string;engine:DocumentSync;sync:SyncState}){
+ const [name,setName]=useState(""),[naming,setNaming]=useState(false),[commentOpen,setCommentOpen]=useState(false),[comments,setComments]=useState<Comment[]>([]),[comment,setComment]=useState(""),[sending,setSending]=useState(false),[share,setShare]=useState(false),[notice,setNotice]=useState(""),[zoom,setZoom]=useState(100),[replyTo,setReplyTo]=useState(""),[reply,setReply]=useState(""),[sendingReply,setSendingReply]=useState(false),[showResolved,setShowResolved]=useState(false),[members,setMembers]=useState<{id:string;name:string;email:string;role:string}[]>([]),[mentions,setMentions]=useState<string[]>([]),[mentionOpen,setMentionOpen]=useState(false),[anchor,setAnchor]=useState(""),[editingComment,setEditingComment]=useState<{id:string;body:string}|null>(null);
+ const [findOpen,setFindOpen]=useState(false),[linkOpen,setLinkOpen]=useState(false),[exportOpen,setExportOpen]=useState(false),[historyOpen,setHistoryOpen]=useState(false);
+ const closeFind=useCallback(()=>setFindOpen(false),[]),closeLink=useCallback(()=>setLinkOpen(false),[]),closeExport=useCallback(()=>setExportOpen(false),[]),closeHistory=useCallback(()=>setHistoryOpen(false),[]);
+ const editingTitle=useRef(false),skipRename=useRef(false),nameRef=useRef<HTMLInputElement>(null),imageInput=useRef<HTMLInputElement>(null),realtimeRef=useRef<RealtimeConnection|null>(null);
+ const [uploadingImage,setUploadingImage]=useState(false),[replaceImage,setReplaceImage]=useState(false);
+ const editor=useEditor({immediatelyRender:false,editable:false,extensions:[StarterKit.configure({undoRedo:false,link:{openOnClick:false}}),TextStyleKit.configure({}),Highlight.configure({multicolor:true}),TextAlign.configure({types:["heading","paragraph"]}),TableKit.configure({table:{resizable:false}}),DocumentImage.configure({inline:false,allowBase64:false,HTMLAttributes:{class:"document-image"}}),LineHeight,Collaboration.configure({document:engine.doc,field:"default"}),Placeholder.configure({placeholder:"从这里开始书写，让想法成为文档…"})],editorProps:{attributes:{class:"document-prose",role:"textbox","aria-label":"文档正文","aria-multiline":"true"},handlePaste:(_view,event)=>{
+   const clipboard=event.clipboardData;
+   if(!clipboard)return false;
+   const direct=[...clipboard.files].filter(file=>file.type.startsWith("image/"));
+   const fromItems=[...clipboard.items].filter(item=>item.kind==="file"&&item.type.startsWith("image/")).map(item=>item.getAsFile()).filter((file):file is File=>Boolean(file));
+   const images=direct.length?direct:fromItems;
+   if(images.length){event.preventDefault();for(const file of images)void insertImage(file);return true;}
+   const html=clipboard.getData("text/html")||"";
+   const sources=[...html.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)].map(match=>match[1]).filter(Boolean);
+   if(sources.length){
+     event.preventDefault();
+     void (async()=>{
+       let inserted=false;
+       for(const source of sources){
+         try{
+           const response=await fetch(source);
+           if(!response.ok)throw new Error("fetch failed");
+           const blob=await response.blob();
+           if(!blob.type.startsWith("image/"))throw new Error("not image");
+           const extension=blob.type.split("/")[1]?.replace("jpeg","jpg")||"png";
+           await insertImage(new File([blob],"粘贴图片-"+Date.now()+"."+extension,{type:blob.type}));
+           inserted=true;
+         }catch{ /* 尝试下一张 */ }
+       }
+       if(!inserted)setNotice("无法读取剪贴板里的图片，请先保存到本地，再用工具栏“插入图片”。");
+     })();
+     return true;
+   }
+   const text=html||clipboard.getData("text/plain")||"";
+   if(new TextEncoder().encode(text).length>48_000){setNotice("一次粘贴内容较大，请分成较小段落后粘贴。");return true;}
+   return false;
+  },handleDrop:(_view,event,_slice,moved)=>{
+   if(moved)return false;
+   const files=[...(event.dataTransfer?.files||[])].filter(file=>file.type.startsWith("image/"));
+   if(!files.length)return false;
+   event.preventDefault();
+   for(const file of files)void insertImage(file);
+   return true;
+  }}});
+ const format=useEditorState({editor,selector:({editor})=>({link:editor?.isActive("link"),bold:editor?.isActive("bold"),italic:editor?.isActive("italic"),underline:editor?.isActive("underline"),strike:editor?.isActive("strike"),bullet:editor?.isActive("bulletList"),ordered:editor?.isActive("orderedList"),quote:editor?.isActive("blockquote"),code:editor?.isActive("codeBlock"),heading:editor?.isActive("heading",{level:1})?1:editor?.isActive("heading",{level:2})?2:editor?.isActive("heading",{level:3})?3:0,image:editor?.isActive("image"),table:editor?.isActive("table"),tableHeader:editor?.isActive("tableHeader"),color:String(editor?.getAttributes("textStyle").color||""),fontSize:String(editor?.getAttributes("textStyle").fontSize||""),highlightColor:String(editor?.getAttributes("highlight").color||""),textAlign:String((editor?.isActive("heading")?editor?.getAttributes("heading"):editor?.getAttributes("paragraph"))?.textAlign||"left"),lineHeight:String((editor?.isActive("heading")?editor?.getAttributes("heading"):editor?.getAttributes("paragraph"))?.lineHeight||""),hasSelection:!editor?.state.selection.empty,imageWidth:Math.min(100,Math.max(20,Number(editor?.getAttributes("image").width)||100)),imageAlign:String(editor?.getAttributes("image").align||"center"),characters:editor?.getText().replace(/\s/g,"").length||0,paragraphs:editor?.getJSON().content?.filter(n=>n.type==="paragraph").length||0,headings:editor?.getJSON().content?.filter(n=>n.type==="heading").map(n=>({level:n.attrs?.level||2,text:n.content?.map(t=>"text" in t?t.text:"").join("")||"无标题"}))||[]})});
+ const canEdit=sync.ready&&sync.role!=="viewer";
+ useEffect(()=>{editor?.setEditable(canEdit);},[editor,canEdit]);
+ useEffect(()=>{
+   if(!sync.ready)return;
+   const connection=connectRealtime(id,()=>engine.retry());
+   realtimeRef.current=connection;
+   return ()=>{connection.close();realtimeRef.current=null;};
+ },[id,sync.ready,engine]);
+ useEffect(()=>{
+   const saved=()=>realtimeRef.current?.send();
+   window.addEventListener("yunhe:document-saved",saved);
+   return ()=>window.removeEventListener("yunhe:document-saved",saved);
+ },[]);
+ useEffect(()=>{
+   const shortcut=(event:KeyboardEvent)=>{
+     if(!(event.ctrlKey||event.metaKey)||event.altKey||share||linkOpen||exportOpen||historyOpen)return;
+     if(event.key.toLowerCase()==="f"){event.preventDefault();setFindOpen(true);}
+     if(event.key.toLowerCase()==="k"&&canEdit&&editor?.isFocused){event.preventDefault();setLinkOpen(true);}
+   };
+   window.addEventListener("keydown",shortcut);return()=>window.removeEventListener("keydown",shortcut);
+ },[editor,canEdit,share,linkOpen,exportOpen,historyOpen]);
+ useEffect(()=>{if(sync.document&&!editingTitle.current)setName(sync.document.name);},[sync.document]);
+ useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(""),5000);return()=>clearTimeout(timer);},[notice]);
+useEffect(()=>{
+  if(!sync.ready||!canEdit||!editor)return;
+  let saved=editor.getText().replace(/\s+/g," ").trim();
+  const timer=setInterval(async()=>{
+    if(!editor||editor.isDestroyed)return;
+    const text=editor.getText().replace(/\s+/g," ").trim();
+    if(!text||text===saved)return;
+    saved=text;
+    try{await apiRequest(`/api/documents/${id}/versions`,{method:"POST",body:JSON.stringify({content:JSON.stringify(editor.getJSON()),kind:"auto"})});}catch{/* 自动版本失败不打扰写作，下一个间隔会重试 */}
+  },240000);
+  return()=>clearInterval(timer);
+},[editor,canEdit,id,sync.ready]);
+ useEffect(()=>{if(!commentOpen||!sync.ready)return;let active=true;const load=async()=>{try{const rows=await apiRequest<{comments:Comment[]}>(`/api/files/${id}/comments`);if(active)setComments(rows.comments);}catch(error){if(active)setNotice(error instanceof Error?error.message:"评论加载失败");}};void load();const timer=setInterval(()=>void load(),6000);return()=>{active=false;clearInterval(timer);};},[commentOpen,id,sync.ready]);
+useEffect(()=>{if(new URLSearchParams(window.location.search).get("comments")==="1")setCommentOpen(true);},[]);
+useEffect(()=>{if(!editor||!sync.ready)return;const report=()=>{try{const {from,to}=editor.state.selection;engine.setSelection(from,to);}catch{/* 编辑器尚未就绪 */}};report();editor.on("selectionUpdate",report);return()=>{editor.off("selectionUpdate",report);};},[editor,engine,sync.ready]);
+useEffect(()=>{if(!commentOpen||!sync.ready)return;let active=true;apiRequest<{members:{id:string;name:string;email:string;role:string}[]}>(`/api/members`).then(rows=>{if(active)setMembers(rows.members);}).catch(()=>undefined);return()=>{active=false};},[commentOpen,sync.ready]);
+ useEffect(()=>{if(!share)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setShare(false);};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close);},[share]);
+ async function rename(){editingTitle.current=false;if(skipRename.current){skipRename.current=false;return;}if(!canEdit||!sync.document||name.trim()===sync.document.name)return;if(!name.trim()){setName(sync.document.name);return;}setNaming(true);try{await apiRequest(`/api/files/${id}`,{method:"PATCH",body:JSON.stringify({name:name.trim()})});engine.retry();}catch(error){setName(sync.document.name);setNotice(error instanceof Error?error.message:"重命名失败");}finally{setNaming(false);}}
+ function selectionQuote(){if(!editor)return "";const {from,to}=editor.state.selection;if(from===to)return "";try{return editor.state.doc.textBetween(from,to," ").trim().slice(0,200);}catch{return "";}}
+function revealAnchor(text:string){if(!editor||!text)return;let hit:{from:number;to:number}|null=null;editor.state.doc.descendants((node,pos)=>{if(hit||!node.isText||!node.text)return;const index=node.text.indexOf(text);if(index>=0)hit={from:pos+index,to:pos+index+text.length};});if(hit){editor.chain().focus().setTextSelection(hit).scrollIntoView().run();}else{setNotice("这段文字已被修改，找不到原来的位置。");}}
+async function saveCommentEdit(){
+   if(!editingComment||!editingComment.body.trim())return;
+   try{
+     await apiRequest(`/api/files/${id}/comments/${editingComment.id}`,{method:"PATCH",body:JSON.stringify({body:editingComment.body.trim()})});
+     setEditingComment(null);await reloadComments();
+   }catch(error){setNotice(error instanceof Error?error.message:"评论保存失败");}
+ }
+ async function removeComment(commentId:string){
+   try{await apiRequest(`/api/files/${id}/comments/${commentId}`,{method:"DELETE"});setEditingComment(null);await reloadComments();setNotice("评论已删除。");}
+   catch(error){setNotice(error instanceof Error?error.message:"评论删除失败");}
+ }
+ async function sendComment(event:React.FormEvent){event.preventDefault();if(!comment.trim()||sending)return;setSending(true);try{await apiRequest(`/api/files/${id}/comments`,{method:"POST",body:JSON.stringify({body:comment.trim(),mentions,anchorText:anchor||null})});setComment("");setMentions([]);setAnchor("");setMentionOpen(false);await reloadComments();}catch(error){setNotice(error instanceof Error?error.message:"发送失败");}finally{setSending(false);}}
+ function tool(label:string,icon:React.ReactNode,action:()=>void,active=false){return <button type="button" title={label} aria-label={label} aria-pressed={active} className={active?"active":""} disabled={!canEdit} onMouseDown={e=>e.preventDefault()} onClick={action}>{icon}</button>;}
+ async function insertImage(file:File,replace=false){
+   if(!file.size)return;
+   if(file.size>8*1024*1024){setNotice("图片不能超过 8 MB。");return;}
+   setUploadingImage(true);
+   try{
+     const form=new FormData();
+     form.append("file",file);
+     const response=await fetch("/api/documents/"+id+"/images",{method:"POST",body:form});
+     const data=await response.json().catch(()=>({})) as {url?:string;name?:string;error?:string};
+     if(!response.ok||!data.url)throw new Error(data.error||"图片上传失败，请稍后重试。");
+     if(replace&&editor?.isActive("image")){
+       editor.chain().focus().updateAttributes("image",{src:data.url,alt:data.name||"图片"}).run();
+       setNotice("图片已替换，宽度和对齐方式保持不变。");
+     }else{
+       editor?.chain().focus().insertContent({type:"image",attrs:{src:data.url,alt:data.name||"图片",width:100,align:"center"}}).run();
+       setNotice("图片已插入正文，点击图片可以调宽度、对齐或删除。");
+     }
+   }catch(error){setNotice(error instanceof Error?error.message:"图片上传失败，请稍后重试。");}
+   finally{
+     setUploadingImage(false);
+     setReplaceImage(false);
+     if(imageInput.current)imageInput.current.value="";
+   }
+ }
+ function exportDocument(){setExportOpen(true);}
+ async function reloadComments(){const rows=await apiRequest<{comments:Comment[]}>(`/api/files/${id}/comments`);setComments(rows.comments);}
+ async function sendReply(parentId:string){
+   if(!reply.trim()||sendingReply)return;
+   setSendingReply(true);
+   try{
+     await apiRequest(`/api/files/${id}/comments`,{method:"POST",body:JSON.stringify({body:reply.trim(),parentId})});
+     setReply("");setReplyTo("");await reloadComments();
+   }catch(error){setNotice(error instanceof Error?error.message:"回复失败");}
+   finally{setSendingReply(false);}
+ }
+ async function resolveComment(commentId:string,resolved:boolean){
+   try{
+     await apiRequest(`/api/files/${id}/comments/${commentId}`,{method:"PATCH",body:JSON.stringify({resolved})});
+     await reloadComments();
+     setNotice(resolved?"讨论已标记为已解决。":"讨论已重新打开。");
+   }catch(error){setNotice(error instanceof Error?error.message:"操作失败");}
+ }
+ const rootComments=comments.filter(c=>!c.parentId);
+ const repliesOf=(threadId:string)=>comments.filter(c=>c.parentId===threadId);
+ const resolvedCount=rootComments.filter(c=>c.resolvedAt).length;
+ const visibleRoots=rootComments.filter(c=>showResolved||!c.resolvedAt);
+
+ const status=!sync.ready?"正在打开文档":!sync.connected?"连接已中断":sync.pending?(sync.role==="viewer"?"存在未同步修改":"正在保存…"):naming?"正在保存标题…":"所有更改已保存";
+ return <div className="document-app"><header className="document-header"><a href="/" className="document-back" title="返回文档首页" aria-label="返回文档首页"><ArrowLeft size={20}/></a><span className="document-logo"><FileText size={22}/></span><div className="document-title-area"><input ref={nameRef} aria-label="文档标题" value={name} placeholder="正在打开文档…" disabled={!canEdit||naming} maxLength={180} onFocus={()=>editingTitle.current=true} onChange={e=>setName(e.target.value)} onBlur={()=>void rename()} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur();if(e.key==="Escape"){skipRename.current=true;setName(sync.document?.name||"");editingTitle.current=false;e.currentTarget.blur();}}}/><span className={"document-save "+(!sync.connected&&sync.ready?"offline":"")} role="status">{!sync.ready||sync.pending||naming?<LoaderCircle size={12} className="spin"/>:sync.connected?<CheckCheck size={13}/>:<Cloud size={13}/>} {status}<i/>{sync.role==="viewer"&&sync.ready?"只读文档":sync.workspaceName||"云合文档"}</span></div><div className="document-header-actions"><NotificationBell/><div className="presence-faces" aria-label={`${sync.presence.length} 位在线成员`}>{sync.presence.slice(0,4).map((p,i)=><span key={p.userId} className={"person-face p"+i} title={p.name+" · "+p.clientCount+" 个窗口"}>{p.name.slice(0,1)}</span>)}<span className="presence-count"><Users size={14}/>{sync.presence.length}</span></div><button className={"doc-button "+(commentOpen?"selected":"")} onClick={()=>setCommentOpen(!commentOpen)}><MessageSquare size={17}/><span>评论</span></button><button className={"doc-button "+(historyOpen?"selected":"")} onClick={()=>setHistoryOpen(true)} disabled={!sync.ready} title="历史版本" aria-label="历史版本"><History size={17}/></button><button className="doc-button" onClick={exportDocument} disabled={!sync.ready} title="导出文档" aria-label="导出文档"><Download size={17}/></button><button className="doc-button share" disabled={!sync.ready} onClick={()=>setShare(true)}><Share2 size={16}/><span>分享</span></button></div></header>
+ <div className="document-menu"><span>云合文档</span><button onClick={()=>nameRef.current?.focus()}>重命名</button><button onClick={exportDocument} disabled={!sync.ready}>导出文档</button><button onClick={()=>setFindOpen(!findOpen)} aria-expanded={findOpen}>查找与替换</button><button onClick={()=>setHistoryOpen(true)} disabled={!sync.ready}>历史版本</button><button onClick={()=>setCommentOpen(!commentOpen)}>评论与讨论</button><div/><span className="edit-mode">{canEdit?"编辑模式":"阅读模式"}<ChevronDown size={12}/></span></div>
+ <div className="format-toolbar" role="toolbar" aria-label="文档格式">{tool("撤销",<Undo2 size={17}/>,()=>editor?.chain().focus().undo().run())}{tool("重做",<Redo2 size={17}/>,()=>editor?.chain().focus().redo().run())}<i/><select aria-label="段落样式" disabled={!canEdit} value={format?.heading||0} onChange={e=>{const level=Number(e.target.value);if(level)editor?.chain().focus().toggleHeading({level:level as 1|2|3}).run();else editor?.chain().focus().setParagraph().run();}}><option value="0">正文</option><option value="1">标题 1</option><option value="2">标题 2</option><option value="3">标题 3</option></select><i/>{tool("加粗",<Bold size={17}/>,()=>editor?.chain().focus().toggleBold().run(),format?.bold)}{tool("斜体",<Italic size={17}/>,()=>editor?.chain().focus().toggleItalic().run(),format?.italic)}{tool("下划线",<Underline size={17}/>,()=>editor?.chain().focus().toggleUnderline().run(),format?.underline)}{tool("删除线",<Strikethrough size={17}/>,()=>editor?.chain().focus().toggleStrike().run(),format?.strike)}{tool("插入或编辑链接",<Link2 size={17}/>,()=>setLinkOpen(true),format?.link)}<i/>{tool("无序列表",<List size={18}/>,()=>editor?.chain().focus().toggleBulletList().run(),format?.bullet)}{tool("有序列表",<ListOrdered size={18}/>,()=>editor?.chain().focus().toggleOrderedList().run(),format?.ordered)}{tool("引用",<Quote size={17}/>,()=>editor?.chain().focus().toggleBlockquote().run(),format?.quote)}{tool("代码块",<Code size={18}/>,()=>editor?.chain().focus().toggleCodeBlock().run(),format?.code)}{tool(uploadingImage?"正在上传图片…":"插入图片",<ImageIcon size={17}/>,()=>imageInput.current?.click())}<i/><select aria-label="字号" title="字号" disabled={!canEdit} value={format?.fontSize||""} onChange={e=>{const value=e.target.value;if(value)editor?.chain().focus().setFontSize(value).run();else editor?.chain().focus().unsetFontSize().run();}}><option value="">字号</option><option value="12px">12</option><option value="14px">14</option><option value="16px">16</option><option value="18px">18</option><option value="22px">22</option><option value="28px">28</option></select><select aria-label="行距" title="行距" disabled={!canEdit} value={format?.lineHeight||""} onChange={e=>{const value=e.target.value;const type=editor?.isActive("heading")?"heading":"paragraph";editor?.chain().focus().updateAttributes(type,{lineHeight:value||null}).run();}}><option value="">行距</option><option value="1.0">1.0</option><option value="1.3">1.3</option><option value="1.5">1.5</option><option value="1.8">1.8</option><option value="2.0">2.0</option></select><label className="color-tool" title="文字颜色"><Palette size={16}/><input type="color" aria-label="文字颜色" disabled={!canEdit} value={format?.color||"#2f3d36"} onChange={e=>editor?.chain().focus().setColor(e.target.value).run()}/></label><label className="color-tool" title="高亮颜色"><Highlighter size={16}/><input type="color" aria-label="高亮颜色" disabled={!canEdit} value={format?.highlightColor||"#fff3a3"} onChange={e=>editor?.chain().focus().toggleHighlight({color:e.target.value}).run()}/></label><button type="button" aria-label="清除文字样式" title="清除颜色/高亮/字号" disabled={!canEdit} onClick={()=>editor?.chain().focus().unsetColor().unsetHighlight().unsetFontSize().run()}><X size={15}/></button><i/>{tool("左对齐",<AlignLeft size={17}/>,()=>editor?.chain().focus().setTextAlign("left").run(),format?.textAlign==="left")}{tool("居中",<AlignCenter size={17}/>,()=>editor?.chain().focus().setTextAlign("center").run(),format?.textAlign==="center")}{tool("右对齐",<AlignRight size={17}/>,()=>editor?.chain().focus().setTextAlign("right").run(),format?.textAlign==="right")}<i/>{tool("插入表格",<TableIcon size={17}/>,()=>editor?.chain().focus().insertTable({rows:3,cols:3,withHeaderRow:true}).run())}{format?.table&&<>{tool("下方加行",<Rows3 size={16}/>,()=>editor?.chain().focus().addRowAfter().run())}{tool("右侧加列",<Columns3 size={16}/>,()=>editor?.chain().focus().addColumnAfter().run())}{tool("删除行",<Rows3 size={16}/>,()=>editor?.chain().focus().deleteRow().run())}{tool("删除列",<Columns3 size={16}/>,()=>editor?.chain().focus().deleteColumn().run())}{tool("合并单元格",<Merge size={16}/>,()=>editor?.chain().focus().mergeCells().run())}{tool("拆分单元格",<Split size={16}/>,()=>editor?.chain().focus().splitCell().run())}{tool("切换表头",<TableIcon size={16}/>,()=>editor?.chain().focus().toggleHeaderRow().run())}{tool("删除表格",<Trash2 size={16}/>,()=>editor?.chain().focus().deleteTable().run())}</>}<i/><input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden onChange={e=>{const file=e.target.files?.[0];if(file)void insertImage(file,replaceImage);}}/><button type="button" aria-label="查找与替换" title="查找与替换（Ctrl+F）" aria-expanded={findOpen} onClick={()=>setFindOpen(!findOpen)}><Search size={17}/></button><select aria-label="页面缩放" value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={85}>85%</option><option value={100}>100%</option><option value={115}>115%</option></select></div>
+ {format?.image&&<div className="image-toolbar" role="toolbar" aria-label="图片设置"><span className="image-toolbar-label">图片</span><div className="image-toolbar-group"><button type="button" aria-label="图片居左" title="居左" className={format.imageAlign==="left"?"active":""} onClick={()=>editor?.chain().focus().updateAttributes("image",{align:"left"}).run()}><AlignLeft size={15}/></button><button type="button" aria-label="图片居中" title="居中" className={format.imageAlign==="center"?"active":""} onClick={()=>editor?.chain().focus().updateAttributes("image",{align:"center"}).run()}><AlignCenter size={15}/></button><button type="button" aria-label="图片居右" title="居右" className={format.imageAlign==="right"?"active":""} onClick={()=>editor?.chain().focus().updateAttributes("image",{align:"right"}).run()}><AlignRight size={15}/></button></div><div className="image-toolbar-group"><span>宽度</span><input type="range" min={20} max={100} step={5} value={format.imageWidth} aria-label="图片宽度" onChange={e=>editor?.chain().focus().updateAttributes("image",{width:Number(e.target.value)}).run()}/><b>{format.imageWidth}%</b></div><button type="button" aria-label="替换图片" onClick={()=>{setReplaceImage(true);imageInput.current?.click();}}><RefreshCw size={14}/>替换</button><button type="button" aria-label="删除图片" onClick={()=>editor?.chain().focus().deleteSelection().run()}><Trash2 size={14}/>删除</button><button type="button" aria-label="取消选中图片" title="取消选中" onClick={()=>editor?.commands.blur()}><X size={14}/></button></div>}
+ {findOpen&&<FindReplace editor={editor} canEdit={canEdit} onClose={closeFind}/>}
+ {linkOpen&&<LinkEditor editor={editor} canEdit={canEdit} onClose={closeLink}/>}
+ {exportOpen&&<ExportDialog editor={editor} id={id} title={name||"未命名文档"} pending={sync.pending} onClose={closeExport}/>}
+  {historyOpen&&<HistoryPanel id={id} editor={editor} canEdit={canEdit} onNotice={setNotice} onClose={closeHistory}/>}
+ {sync.error&&<div className="document-warning" role="alert"><Cloud size={16}/><span>{sync.error}</span><button onClick={engine.retry}><RefreshCw size={13}/>重试</button>{!sync.ready&&<a className="login-required" href={"/login?return_to="+encodeURIComponent("/docs/"+id)}>登录</a>}</div>}
+ <div className={"document-workarea "+(commentOpen?"with-comments":"")}><aside className="document-outline"><h3>文档目录</h3>{format?.headings.length?format.headings.map((h,i)=><button key={i} className={"outline-level-"+h.level} onClick={()=>editor?.view.dom.querySelectorAll("h1,h2,h3")[i]?.scrollIntoView({behavior:"smooth",block:"center"})}>{h.text}</button>):<p>添加标题后<br/>将在这里生成目录</p>}<div className="outline-footer"><FileText size={15}/>在线文档<span>自动同步 · 团队共创</span></div></aside><main className="document-canvas"><div className="document-paper" style={{fontSize:17*zoom/100+"px"}}><div className="paper-title">{name||"未命名文档"}</div>{!sync.ready&&<div className="document-loading"><LoaderCircle className="spin" size={24}/><p>正在读取文档与协作记录…</p></div>}<div style={{visibility:sync.ready?"visible":"hidden"}}><EditorContent editor={editor}/></div><RemoteCursors editor={editor} presence={sync.presence} userId={sync.userId}/></div><div className="paper-bottom"><Check size={12}/>{sync.pending?`${sync.pending} 项修改等待同步`:sync.connected?"文档已与服务器同步":"等待重新连接"}</div></main>{commentOpen&&<aside className="document-comments"><header><h2>评论与讨论 <span>{rootComments.length}</span></h2><div className="comments-head-actions">{resolvedCount>0&&<button type="button" className="comments-resolved-toggle" aria-pressed={showResolved} onClick={()=>setShowResolved(!showResolved)}>{showResolved?"隐藏已解决":"已解决 "+resolvedCount}</button>}<button onClick={()=>setCommentOpen(false)} aria-label="关闭评论"><X size={18}/></button></div></header><div className="doc-comments-list">{visibleRoots.length?visibleRoots.map(c=>{const replies=repliesOf(c.id);return <article key={c.id} className={c.resolvedAt?"resolved":""}><div><span className="comment-avatar">{c.authorName.slice(0,1)}</span><strong>{c.authorName}</strong><time>{new Date(c.createdAt).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}</time>{c.resolvedAt&&<em className="comment-resolved-tag">已解决</em>}</div>{c.anchorText&&<button type="button" className="comment-anchor" title="定位到引用的文字" onClick={()=>revealAnchor(String(c.anchorText))}>“{c.anchorText}”</button>}{editingComment?.id===c.id?<div className="comment-edit"><textarea aria-label="编辑评论" value={editingComment.body} maxLength={4000} onChange={e=>setEditingComment(current=>current?{...current,body:e.target.value}:current)}/><div><button type="button" disabled={!editingComment.body.trim()} onClick={()=>void saveCommentEdit()}>保存</button><button type="button" onClick={()=>setEditingComment(null)}>取消</button></div></div>:<p>{c.body}</p>}<div className="comment-actions">{canEdit&&<button type="button" onClick={()=>{setReplyTo(replyTo===c.id?"":c.id);setReply("");}}>{replyTo===c.id?"取消回复":replies.length?("回复（"+replies.length+"）"):"回复"}</button>}{canEdit&&<button type="button" onClick={()=>void resolveComment(c.id,!c.resolvedAt)}>{c.resolvedAt?"重新打开":"解决"}</button>}{c.userId===sync.userId&&<><button type="button" onClick={()=>setEditingComment({id:c.id,body:c.body})}>编辑</button><button type="button" onClick={()=>{if(window.confirm("删除这条评论？"))void removeComment(c.id);}}>删除</button></>}</div>{replies.length>0&&<div className="comment-replies">{replies.map(r=><article key={r.id} className="comment-reply"><div><span className="comment-avatar small">{r.authorName.slice(0,1)}</span><strong>{r.authorName}</strong><time>{new Date(r.createdAt).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}</time></div>{r.anchorText&&<button type="button" className="comment-anchor" onClick={()=>revealAnchor(String(r.anchorText))}>“{r.anchorText}”</button>}{editingComment?.id===r.id?<div className="comment-edit"><textarea aria-label="编辑回复" value={editingComment.body} maxLength={4000} onChange={e=>setEditingComment(current=>current?{...current,body:e.target.value}:current)}/><div><button type="button" disabled={!editingComment.body.trim()} onClick={()=>void saveCommentEdit()}>保存</button><button type="button" onClick={()=>setEditingComment(null)}>取消</button></div></div>:<p>{r.body}</p>}{r.userId===sync.userId&&<div className="comment-actions"><button type="button" onClick={()=>setEditingComment({id:r.id,body:r.body})}>编辑</button><button type="button" onClick={()=>{if(window.confirm("删除这条回复？"))void removeComment(r.id);}}>删除</button></div>}</article>)}</div>}{canEdit&&replyTo===c.id&&<form className="comment-reply-form" onSubmit={e=>{e.preventDefault();void sendReply(c.id);}}><textarea aria-label="回复这条讨论" placeholder="回复这条讨论…" value={reply} onChange={e=>setReply(e.target.value)} maxLength={4000}/><button type="submit" disabled={sendingReply||!reply.trim()}>{sendingReply?"发送中…":"发送回复"}</button></form>}</article>}):<div className="doc-comments-empty"><MessageSquare size={30}/><h3>{resolvedCount?"没有未解决的讨论":"让讨论发生在文档旁"}</h3><p>{resolvedCount?"已解决的讨论默认收起，可在右上角显示。":"同步想法、记录反馈<br/>让每一步协作都有迹可循"}</p></div>}</div>{canEdit?<form onSubmit={sendComment} className="comment-composer"><div className="comment-mentions"><button type="button" className="mention-trigger" aria-label="提及成员" aria-expanded={mentionOpen} onClick={()=>setMentionOpen(value=>!value)}>＠提及</button>{mentions.map(mentionId=>{const member=members.find(item=>item.id===mentionId);return member?<span key={mentionId} className="mention-chip">@{member.name}<button type="button" aria-label={"移除提及 "+member.name} onClick={()=>setMentions(list=>list.filter(value=>value!==mentionId))}>×</button></span>:null;})}{mentionOpen&&<div className="mention-menu" role="menu">{members.filter(item=>item.id!==sync.userId).map(item=><button type="button" key={item.id} role="menuitem" onClick={()=>{setComment(current=>(current.endsWith(" ")||!current?"":" ")+current+"@"+item.name+" ");setMentions(list=>list.includes(item.id)?list:[...list,item.id]);setMentionOpen(false);}}><span className="mention-avatar">{item.name.slice(0,1)}</span><span className="mention-name"><strong>{item.name}</strong><small>{item.email}</small></span></button>)}{members.filter(item=>item.id!==sync.userId).length===0&&<p className="mention-empty">空间里还没有其他成员</p>}</div>}</div>{anchor&&<div className="comment-quote"><span>“{anchor}”</span><button type="button" aria-label="取消引用" onClick={()=>setAnchor("")}>×</button></div>}<textarea aria-label="添加文档评论" placeholder="分享你的想法…（输入 @ 可提及成员）" value={comment} onChange={e=>{const value=e.target.value;setComment(value);if(value.endsWith("@")||value.endsWith("＠"))setMentionOpen(true);}} maxLength={4000}/><div className="comment-composer-actions"><button type="button" className="comment-anchor-button" disabled={!format?.hasSelection} onClick={()=>setAnchor(selectionQuote())}>引用选中文字</button><span>空间成员可见</span><button disabled={sending||!comment.trim()}><Send size={14}/>发送</button></div></form>:<p className="comment-readonly">你有阅读权限，可查看成员讨论。</p>}</aside>}</div>
+ <footer className="document-statusbar"><span>{format?.characters||0} 字 · {format?.paragraphs||0} 段</span><span>{canEdit?"编辑权限":"查看权限"}</span><div/><span><span className={"connection-light "+(!sync.connected?"offline":"")}/>{sync.connected?"协作已连接":"连接中"}</span><span>云合文档</span></footer>
+ {notice&&<div className="document-notice" role="status">{notice}<button aria-label="关闭提示" onClick={()=>setNotice("")}><X size={15}/></button></div>}
+ {share&&<SharePanel id={id} name={name} onClose={()=>setShare(false)} onNotice={setNotice}/>}
+ </div>;
+}

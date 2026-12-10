@@ -1,0 +1,54 @@
+.share-panel{width:min(560px,100%);max-height:calc(100dvh - 40px);overflow:auto;display:flex;flex-direction:column;gap:0}
+.share-panel .share-link{margin:8px 0 18px}
+.share-members{border-top:1px solid #eaf0ec;padding-top:14px;margin-top:2px;display:flex;flex-direction:column;gap:9px}
+.share-members>header{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.share-members h3{font-size:13px;font-weight:600;color:#3d594a}
+.share-members>header small{font-size:10px;color:#9cad9f}
+.share-members-empty{display:flex;align-items:center;gap:8px;font-size:12px;color:#8a9d91;padding:10px 2px}
+.share-members-empty.error{color:#a8503f;justify-content:space-between}
+.share-members-empty.error button{color:#6d8859;text-decoration:underline}
+.share-member{display:flex;align-items:center;gap:9px;border:1px solid #eef3f0;border-radius:9px;padding:9px 11px;background:#fbfdfc}
+.share-member-avatar{width:26px;height:26px;border-radius:50%;background:#e8f1eb;color:#70987f;display:grid;place-items:center;font-size:11px;font-weight:600;flex-shrink:0}
+.share-member-name{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:12px;color:#4f6559;overflow-wrap:anywhere}
+.share-member-name em{font-style:normal;color:#9aaba2;font-size:10px;margin-left:3px}
+.share-member-name small{font-size:10px;color:#a3b3a9;overflow-wrap:anywhere}
+.share-member-role{font-size:10px;padding:3px 8px;border-radius:99px;background:#f1f5f2;color:#7a8f83;margin-left:auto;white-space:nowrap}
+.share-member-role.owner{background:#e7f2eb;color:#357857}
+.share-member-role.editor{background:#eef4fa;color:#4f7396}
+.share-member-role.viewer{background:#f2f4f6;color:#7f8d99}
+.share-member-toggle{display:inline-flex;align-items:center;gap:5px;font-size:11px;border:1px solid #d7e4dc;border-radius:7px;padding:6px 9px;color:#4c7a62;background:#fff;white-space:nowrap}
+.share-member-toggle:hover{border-color:#a9cdbb;background:#f4faf6}
+.share-member-toggle.on{background:#eef8f2;border-color:#bfdccd;color:#2e7a5b}
+.share-member-toggle:disabled{opacity:.6;cursor:default}
+.share-members-note{display:flex;align-items:center;gap:6px;font-size:10px;line-height:1.7;color:#9aaba2;margin-top:2px}
+@media(max-width:560px){
+  .share-panel{width:100%;max-height:calc(100dvh - 20px)}
+  .share-member{flex-wrap:wrap}
+  .share-member-name{flex:1}
+  .share-member-role{margin-left:35px}
+  .share-member-toggle{margin-left:35px}
+}
+
+/* ===== 公开只读链接 ===== */
+.share-public{margin-top:18px;padding-top:16px;border-top:1px solid #eef2ef}
+.share-public>header h3{margin:0;font-size:14px;color:#3d5348}
+.share-public>header small{display:block;margin-top:3px;font-size:11px;color:#96a39b}
+.share-public-created{display:flex;gap:8px;margin:10px 0}
+.share-public-created input{flex:1;min-width:0;height:32px;border:1px solid #dbe9e0;border-radius:6px;padding:0 9px;font-size:11.5px;color:#42584a;background:#f8fbf9}
+.share-public-created button{font-size:12px;padding:0 12px;border-radius:6px;background:#eef5f0;color:#2f6f54}
+.share-public-create{display:flex;gap:8px;margin:10px 0}
+.share-public-create select{height:32px;border:1px solid #dfe8e1;border-radius:6px;padding:0 6px;font-size:12px;color:#4c6154;background:#fff}
+.share-public-create button{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:0 12px;border-radius:6px;background:#2c8566;color:#fff}
+.share-public-create button:disabled{background:#c6dacf;cursor:not-allowed}
+.share-public-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.share-public-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid #e8f0ea;border-radius:8px;background:#fbfdfb}
+.share-public-list li div{display:flex;flex-direction:column;min-width:0}
+.share-public-list strong{font-size:12px;color:#3d5348}
+.share-public-list small{font-size:10.5px;color:#93a29a}
+.share-public-list button{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:#a45743;background:#fdf3f0;padding:4px 8px;border-radius:5px}
+.share-public-empty{margin:10px 0;font-size:11.5px;color:#9aa79f}
+.share-public-warning{margin:10px 0 0;font-size:10.5px;line-height:1.6;color:#a79a76;background:#fdf8ec;border-radius:6px;padding:7px 9px}
+
+.share-public-days{width:64px;height:32px;border:1px solid #dfe8e1;border-radius:6px;padding:0 6px;font-size:12px;background:#fff}
+.share-public-password{min-width:0;flex:1;height:32px;border:1px solid #dfe8e1;border-radius:6px;padding:0 9px;font-size:12px;background:#fff}
+.share-public-create{flex-wrap:wrap}

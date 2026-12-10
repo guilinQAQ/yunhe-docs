@@ -1,0 +1,108 @@
+import * as Y from "yjs";
+import { DOCUMENT_MIME } from "./documents";
+
+// 公开只读分享页的服务端渲染：只输出白名单标签与转义后的文本，不加载编辑器脚本。
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!));
+}
+
+function safeHref(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return ["https:", "http:", "mailto:"].includes(url.protocol) ? url.href : null;
+  } catch { return null; }
+}
+
+function inline(node: Y.XmlText): string {
+  let result = "";
+  for (const operation of node.toDelta() as { insert?: unknown; attributes?: Record<string, unknown> }[]) {
+    if (typeof operation.insert !== "string") continue;
+    let piece = escapeHtml(operation.insert);
+    const attributes = operation.attributes || {};
+    const link = safeHref(attributes.link);
+    if (link) piece = '<a href="' + escapeHtml(link) + '" rel="noopener noreferrer">' + piece + "</a>";
+    if (attributes.code) piece = "<code>" + piece + "</code>";
+    if (attributes.bold) piece = "<strong>" + piece + "</strong>";
+    if (attributes.italic) piece = "<em>" + piece + "</em>";
+    if (attributes.underline) piece = "<u>" + piece + "</u>";
+    if (attributes.strike) piece = "<s>" + piece + "</s>";
+    const textStyle = (attributes.textStyle || {}) as Record<string, unknown>;
+    const color = typeof textStyle.color === "string" ? textStyle.color : typeof attributes.color === "string" ? attributes.color : "";
+    const fontSize = typeof textStyle.fontSize === "string" ? textStyle.fontSize : "";
+    const styles: string[] = [];
+    if (/^#[0-9a-f]{3,8}$/i.test(color)) styles.push("color:" + color);
+    if (/^\d{1,3}px$/.test(fontSize)) styles.push("font-size:" + fontSize);
+    if (styles.length) piece = '<span style="' + styles.join(";") + '">' + piece + "</span>";
+    const highlight = attributes.highlight as Record<string, unknown> | string | undefined;
+    const highlightColor = typeof highlight === "string" ? highlight : typeof highlight?.color === "string" ? highlight.color : "";
+    if (/^#[0-9a-f]{3,8}$/i.test(highlightColor)) piece = '<mark style="background:' + highlightColor + '">' + piece + "</mark>";
+    result += piece;
+  }
+  return result;
+}
+
+function renderNode(node: Y.XmlElement | Y.XmlText | Y.XmlHook, imageResolver?: (src: string) => string | null): string {
+  if (node instanceof Y.XmlText) return inline(node);
+  if (!(node instanceof Y.XmlElement)) return "";
+  const children = node.toArray().map((child) => renderNode(child, imageResolver)).join("");
+  switch (node.nodeName) {
+    case "paragraph": {
+      const align = node.getAttribute("textAlign");
+      const lineHeight = node.getAttribute("lineHeight");
+      const styles: string[] = [];
+      if (align) styles.push("text-align:" + escapeHtml(String(align)));
+      if (lineHeight && /^\d+(\.\d+)?$/.test(String(lineHeight))) styles.push("line-height:" + String(lineHeight));
+      return "<p" + (styles.length ? ' style="' + styles.join(";") + '"' : "") + ">" + (children || "<br>") + "</p>";
+    }
+    case "heading": {
+      const level = Math.min(6, Math.max(1, Number(node.getAttribute("level")) || 2));
+      const lineHeight = node.getAttribute("lineHeight");
+      const style = lineHeight && /^\d+(\.\d+)?$/.test(String(lineHeight)) ? ' style="line-height:' + String(lineHeight) + '"' : "";
+      return "<h" + level + style + ">" + children + "</h" + level + ">";
+    }
+    case "bulletList": return "<ul>" + children + "</ul>";
+    case "orderedList": { const start = Number(node.getAttribute("start")) || 1; return '<ol start="' + start + '">' + children + "</ol>"; }
+    case "listItem": return "<li>" + children + "</li>";
+    case "blockquote": return "<blockquote>" + children + "</blockquote>";
+    case "codeBlock": return "<pre><code>" + children + "</code></pre>";
+    case "hardBreak": return "<br>";
+    case "horizontalRule": return "<hr>";
+    case "image": {
+      const src = String(node.getAttribute("src") || "");
+      const resolved = imageResolver?.(src);
+      if (!resolved) return '<p class="share-image-missing">［图片需登录后查看］</p>';
+      const alt = escapeHtml(String(node.getAttribute("alt") || "图片"));
+      return '<img class="share-public-image" src="' + escapeHtml(resolved) + '" alt="' + alt + '" loading="lazy" />';
+    }
+    case "table": return "<table><tbody>" + children + "</tbody></table>";
+    case "tableRow": return "<tr>" + children + "</tr>";
+    case "tableHeader":
+    case "tableCell": {
+      const tag = node.nodeName === "tableHeader" ? "th" : "td";
+      const colspan = Number(node.getAttribute("colspan")) > 1 ? ' colspan="' + Number(node.getAttribute("colspan")) + '"' : "";
+      const rowspan = Number(node.getAttribute("rowspan")) > 1 ? ' rowspan="' + Number(node.getAttribute("rowspan")) + '"' : "";
+      return "<" + tag + colspan + rowspan + ">" + (children || "<br>") + "</" + tag + ">";
+    }
+    default: return children;
+  }
+}
+
+export async function renderStoredDocumentHtml(db: D1Database, fileId: string, imageResolver?: (src: string) => string | null): Promise<{ html: string; title: string; mime: string }> {
+  const file = await db.prepare("SELECT name, mime FROM files WHERE id = ?").bind(fileId).first<{ name: string; mime: string }>();
+  if (!file || file.mime !== DOCUMENT_MIME) return { html: "", title: "文档不可用", mime: "" };
+  const doc = new Y.Doc();
+  try {
+    let cursor = 0;
+    while (true) {
+      const rows = await db.prepare("SELECT seq, payload FROM document_updates WHERE file_id = ? AND seq > ? ORDER BY seq LIMIT 100").bind(fileId, cursor).all<{ seq: number; payload: string }>();
+      for (const row of rows.results) {
+        try { Y.applyUpdate(doc, Uint8Array.from(atob(row.payload), (char) => char.charCodeAt(0))); } catch { /* 跳过损坏的增量 */ }
+        cursor = row.seq;
+      }
+      if (rows.results.length < 100) break;
+    }
+    const html = doc.getXmlFragment("default").toArray().map((node) => renderNode(node, imageResolver)).join("");
+    return { html, title: file.name, mime: file.mime };
+  } finally { doc.destroy(); }
+}

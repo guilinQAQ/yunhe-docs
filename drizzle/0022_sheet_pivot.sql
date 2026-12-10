@@ -1,0 +1,1 @@
+ALTER TABLE sheet_pages ADD COLUMN pivot TEXT NOT NULL DEFAULT '';
