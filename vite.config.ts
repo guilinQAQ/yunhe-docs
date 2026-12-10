@@ -1,6 +1,6 @@
+import { readFileSync } from "node:fs";
 import vinext from "vinext";
 import { defineConfig } from "vite";
-import hostingConfig from "./.openai/hosting.json";
 import { readExecutionProfile } from "./scripts/execution-profile.mjs";
 import { configureToolEnvironment } from "./scripts/tool-environment.mjs";
 import { sites } from "./scripts/vite/sites-vite-plugin";
@@ -9,7 +9,19 @@ import { connectorPreview } from "./scripts/vite/connector-preview-plugin.mjs";
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
 
-const { d1, r2 } = hostingConfig;
+type HostingConfig = { d1?: string; r2?: string };
+
+// .openai/ 是托管工具生成的本地脚手架，默认被 .gitignore 忽略，干净克隆里并不存在。
+// 读不到时回退到部署配置里实际使用的绑定名，保证全新克隆也能 build。
+function readHostingConfig(): HostingConfig {
+  try {
+    return JSON.parse(readFileSync(new URL("./.openai/hosting.json", import.meta.url), "utf8")) as HostingConfig;
+  } catch {
+    return { d1: "DB", r2: "BUCKET" };
+  }
+}
+
+const { d1, r2 } = readHostingConfig();
 
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";

@@ -38,7 +38,9 @@ yarn-error.log*
 # Workspace scaffolding and publication archives
 /.agents/
 /.codex/
-/.openai/
+# 托管工具的脚手架目录只提交构建必需的那份绑定配置（sites 插件在 closeBundle 里会拷贝它）
+/.openai/*
+!/.openai/hosting.json
 /outputs/
 /work/
 

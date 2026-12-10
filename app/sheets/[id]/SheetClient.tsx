@@ -865,7 +865,7 @@ function SheetEditor({ id }: { id: string }) {
     setNotice("图表已保存。");
   }
 
-  async function saveRules(mode: "conditional" | "validation", rules: ConditionalRule[] | ValidationRule[]) {
+  async function saveRules(mode: "conditional" | "validation", rules: Array<ConditionalRule | ValidationRule>) {
     const type = mode === "conditional" ? "conditional" : "validations";
     const response = await fetch("/api/sheets/" + id + "/rules" + pageSuffix, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, rules }) });
     const data = await response.json().catch(() => ({})) as { conditional?: ConditionalRule[]; validations?: ValidationRule[]; error?: string };

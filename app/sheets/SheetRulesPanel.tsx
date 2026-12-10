@@ -10,7 +10,7 @@ type Props = {
   conditional: ConditionalRule[];
   validations: ValidationRule[];
   onClose: () => void;
-  onSave: (mode: "conditional" | "validation", rules: ConditionalRule[] | ValidationRule[]) => Promise<void>;
+  onSave: (mode: "conditional" | "validation", rules: Array<ConditionalRule | ValidationRule>) => Promise<void>;
 };
 
 export default function SheetRulesPanel({ mode, range, conditional, validations, onClose, onSave }: Props) {
