@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 // 文档插图接口：上传、鉴权读取、类型校验、删除清理。
@@ -7,7 +6,8 @@ import { randomUUID } from "node:crypto";
 const base = new URL(process.argv[2] || process.env.DOCS_TEST_BASE_URL || "http://127.0.0.1:5173").origin;
 assert.ok(["127.0.0.1", "localhost"].includes(new URL(base).hostname), "Run only against a local server");
 const run = "img_qa_" + Date.now() + "_" + randomUUID().slice(0, 8);
-const png = readFileSync(new URL("../../tools/fixtures/doc-image.png", import.meta.url));
+// 自包含 1×1 PNG 位图，不依赖仓库外部路径
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64");
 let checks = 0;
 const pass = (name) => console.log("PASS " + (++checks) + ": " + name);
 

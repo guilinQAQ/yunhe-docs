@@ -16,15 +16,29 @@ async function call(path, { method = "GET", cookie, data } = {}, attempt = 1) {
   if (cookie) headers.cookie = cookie;
   let body;
   if (data !== undefined) { headers["content-type"] = "application/json"; body = JSON.stringify(data); }
-  const response = await fetch(base + path, { method, headers, body, redirect: "manual" });
+  let response;
+  try {
+    response = await fetch(base + path, { method, headers, body, redirect: "manual", signal: AbortSignal.timeout(10000) });
+  } catch (error) {
+    const retryable = error && (error.name === "TimeoutError" || error.name === "AbortError" || error.code === "ECONNRESET" || /fetch failed/i.test(error.message || ""));
+    if (retryable && attempt < 4) {
+      await sleep(350 * attempt);
+      return call(path, { method, cookie, data }, attempt + 1);
+    }
+    throw error;
+  }
   const text = await response.text();
   let parsed = text;
   try { parsed = JSON.parse(text); } catch {}
   const setCookies = response.headers.getSetCookie ? response.headers.getSetCookie() : [];
   const result = { status: response.status, body: parsed, cookie: setCookies.map((value) => value.split(";")[0]).find((value) => value.startsWith("yunhe_session=")) || "" };
-  // 本地 D1 偶发 SQLITE_CANTOPEN 会返回 500；GET/PUT/PATCH 等请求可安全重试，
+  // 本地 D1 偶发 SQLITE_CANTOPEN 返回 500，或 wrangler dev 热重载偶发返回 503 worker restarted；可安全重试，
   // 创建类请求由调用方处理 409 后回查文件列表。
-  if (result.status === 500 && attempt < 4 && String(parsed && parsed.error || "").includes("服务暂时不可用")) {
+  if (
+    attempt < 4 &&
+    ((result.status === 500 && String((parsed && parsed.error) || "").includes("服务暂时不可用")) ||
+      (result.status === 503 && /worker restarted/i.test(text)))
+  ) {
     await sleep(350 * attempt);
     return call(path, { method, cookie, data }, attempt + 1);
   }
@@ -69,7 +83,7 @@ async function createDocument(cookie, name) {
   }
   throw new Error("创建文档失败: " + name);
 }
-const putCell = (cookie, id, cell, value, status = 200) => call("/api/sheets/" + id + "/cells/" + cell, { method: "PUT", cookie, data: { value } });
+const putCell = (cookie, id, cell, value) => call("/api/sheets/" + id + "/cells/" + cell, { method: "PUT", cookie, data: { value } });
 const readSheet = (cookie, id) => call("/api/sheets/" + id, { cookie });
 async function removeFile(cookie, id) {
   const trashed = await call("/api/files/" + id, { method: "PATCH", cookie, data: { trashed: true } });

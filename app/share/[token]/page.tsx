@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { requireDb } from "@/app/server/store";
-import { hashShareToken, shareAccessCookie, SHARE_TOKEN_PATTERN } from "@/app/server/share";
+import { hashShareToken, isShareLinkExpired, shareAccessCookie, SHARE_TOKEN_PATTERN } from "@/app/server/share";
 import { renderStoredDocumentHtml } from "@/app/server/document-html";
 import "../share.css";
 
@@ -21,7 +21,7 @@ export default async function PublicSharePage({ params, searchParams }: { params
   const row = await db.prepare(
     "SELECT s.file_id AS fileId, s.expires_at AS expiresAt, s.created_at AS createdAt, s.password_hash AS passwordHash, f.name, f.mime, f.trashed, w.name AS workspaceName, u.name AS creatorName FROM share_links s JOIN files f ON f.id = s.file_id JOIN workspaces w ON w.id = s.workspace_id JOIN users u ON u.id = s.created_by WHERE s.token_hash = ?"
   ).bind(hash).first<SharedFile>();
-  if (!row || row.trashed || (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())) notFound();
+  if (!row || row.trashed || isShareLinkExpired(row.expiresAt)) notFound();
   if (row.passwordHash) {
     const cookie = await shareAccessCookie(hash, row.passwordHash);
     const provided = (await cookies()).get(cookie.name)?.value;

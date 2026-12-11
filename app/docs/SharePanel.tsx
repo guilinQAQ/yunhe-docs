@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, FileText, Link2, LoaderCircle, LockKeyhole, Trash2, Users, X } from "lucide-react";
 import { apiRequest } from "./document-sync";
 import "./share.css";
@@ -25,50 +25,100 @@ export default function SharePanel({ id, name, onClose, onNotice }: { id: string
   const [creating, setCreating] = useState(false);
   const [createdUrl, setCreatedUrl] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true); setError("");
-    try { setData(await apiRequest<Permissions>(`/api/files/${id}/permissions`)); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "成员权限加载失败"); }
-    finally { setLoading(false); }
-  }, [id]);
-
-  useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     let active = true;
-    apiRequest<{ links: ShareLink[] }>(`/api/files/${id}/share-links`).then((data) => { if (active) setShareLinks(data.links); }).catch(() => undefined);
-    return () => { active = false; };
+    apiRequest<Permissions>(`/api/files/${id}/permissions`)
+      .then((result) => {
+        if (active) setData(result);
+      })
+      .catch((cause) => {
+        if (active) setError(cause instanceof Error ? cause.message : "成员权限加载失败");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [id]);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ links: ShareLink[] }>(`/api/files/${id}/share-links`)
+      .then((res) => {
+        if (active) setShareLinks(res.links);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     panel.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    return () => { previous?.focus?.(); };
+    return () => {
+      previous?.focus?.();
+    };
   }, []);
 
+  async function reloadPermissions() {
+    setLoading(true);
+    setError("");
+    try {
+      setData(await apiRequest<Permissions>(`/api/files/${id}/permissions`));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "成员权限加载失败");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function copy() {
-    try { await navigator.clipboard.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 2000); }
-    catch { onNotice("请手动选中并复制链接"); }
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      onNotice("请手动选中并复制链接");
+    }
   }
 
   async function createShareLink() {
     if (!data || data.role === "viewer") return;
-    setCreating(true); setCreatedUrl("");
+    setCreating(true);
+    setCreatedUrl("");
     try {
       const expiresDays = expiry === "custom" ? Number(customDays) : expiry === "0" ? null : Number(expiry);
-      const result = await apiRequest<{ link: ShareLink & { url: string } }>(`/api/files/${id}/share-links`, { method: "POST", body: JSON.stringify({ expiresDays, password: sharePassword.trim() || undefined }) });
+      const result = await apiRequest<{ link: ShareLink & { url: string } }>(`/api/files/${id}/share-links`, {
+        method: "POST",
+        body: JSON.stringify({ expiresDays, password: sharePassword.trim() || undefined }),
+      });
       setShareLinks((current) => [result.link, ...current]);
       const url = window.location.origin + result.link.url;
       setCreatedUrl(url);
-      try { await navigator.clipboard.writeText(url); onNotice("公开只读链接已创建并复制。"); } catch { onNotice("公开只读链接已创建，请手动复制。"); }
-    } catch (cause) { onNotice(cause instanceof Error ? cause.message : "公开链接创建失败"); }
-    finally { setCreating(false); }
+      try {
+        await navigator.clipboard.writeText(url);
+        onNotice("公开只读链接已创建并复制。");
+      } catch {
+        onNotice("公开只读链接已创建，请手动复制。");
+      }
+    } catch (cause) {
+      onNotice(cause instanceof Error ? cause.message : "公开链接创建失败");
+    } finally {
+      setCreating(false);
+    }
   }
 
   async function revokeShareLink(linkId: string) {
+    if (!data || data.role === "viewer") return;
     try {
       await apiRequest(`/api/files/${id}/share-links/${linkId}`, { method: "DELETE" });
       setShareLinks((current) => current.filter((item) => item.id !== linkId));
       onNotice("公开链接已撤销。");
-    } catch (cause) { onNotice(cause instanceof Error ? cause.message : "撤销失败"); }
+    } catch (cause) {
+      onNotice(cause instanceof Error ? cause.message : "撤销失败");
+    }
   }
 
   async function toggle(member: Member) {
@@ -77,54 +127,184 @@ export default function SharePanel({ id, name, onClose, onNotice }: { id: string
     try {
       const canEdit = !member.granted;
       await apiRequest(`/api/files/${id}/permissions`, { method: "PUT", body: JSON.stringify({ userId: member.userId, canEdit }) });
-      setData((current) => current ? { ...current, members: current.members.map((item) => item.userId === member.userId ? { ...item, granted: canEdit, effectiveRole: canEdit ? "editor" : item.role } : item) } : current);
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              members: current.members.map((item) =>
+                item.userId === member.userId ? { ...item, granted: canEdit, effectiveRole: canEdit ? "editor" : item.role } : item,
+              ),
+            }
+          : current,
+      );
       onNotice(canEdit ? "已允许 " + member.name + " 编辑这篇文档。" : "已收回 " + member.name + " 的单独编辑权限。");
     } catch (cause) {
       onNotice(cause instanceof Error ? cause.message : "权限更新失败");
-    } finally { setBusyUser(""); }
+    } finally {
+      setBusyUser("");
+    }
   }
 
-  return <div className="doc-modal-overlay" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section ref={panel} className="doc-share-modal share-panel" role="dialog" aria-modal="true" aria-label="分享文档">
-      <header><h2>分享文档</h2><button aria-label="关闭分享" onClick={onClose}><X size={20} /></button></header>
-      <div className="share-file"><FileText size={27} /><strong>{name}</strong></div>
-      <p><Users size={17} />当前工作空间成员可按已有权限访问</p>
-      <div className="share-link"><input aria-label="文档分享链接" readOnly value={link} onFocus={(event) => event.target.select()} /><button onClick={() => void copy()}>{copied ? <Check size={15} /> : null}{copied ? "已复制" : "复制链接"}</button></div>
+  const canWrite = Boolean(data && data.role !== "viewer");
 
-      <section className="share-members" aria-label="成员权限">
-        <header><h3>成员权限</h3><small>{data?.canManage ? "查看者可以单独获得这篇文档的编辑权限" : "仅空间管理员可以调整"}</small></header>
-        {loading ? <div className="share-members-empty"><LoaderCircle size={18} className="spin" /><span>正在读取成员…</span></div>
-          : error ? <div className="share-members-empty error" role="alert">{error}<button onClick={() => void load()}>重试</button></div>
-            : data?.members.map((member) => <div key={member.userId} className="share-member">
-              <span className="share-member-avatar">{member.name.slice(0, 1)}</span>
-              <span className="share-member-name">{member.name}{member.userId === data.currentUserId ? <em>（你）</em> : null}<small>{member.email}</small></span>
-              <span className={"share-member-role " + member.effectiveRole}>
-                {member.granted && member.role === "viewer" ? "已单独授权编辑" : ROLE_LABEL[member.effectiveRole] || member.effectiveRole}
-              </span>
-              {data.canManage && member.role === "viewer"
-                ? <button className={"share-member-toggle " + (member.granted ? "on" : "")} disabled={busyUser === member.userId} onClick={() => void toggle(member)}>
+  return (
+    <div className="doc-modal-overlay" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section ref={panel} className="doc-share-modal share-panel" role="dialog" aria-modal="true" aria-label="分享文档">
+        <header>
+          <h2>分享文档</h2>
+          <button aria-label="关闭分享" onClick={onClose}>
+            <X size={20} />
+          </button>
+        </header>
+        <div className="share-file">
+          <FileText size={27} />
+          <strong>{name}</strong>
+        </div>
+        <p>
+          <Users size={17} />
+          当前工作空间成员可按已有权限访问
+        </p>
+        <div className="share-link">
+          <input aria-label="文档分享链接" readOnly value={link} onFocus={(event) => event.target.select()} />
+          <button onClick={() => void copy()}>
+            {copied ? <Check size={15} /> : null}
+            {copied ? "已复制" : "复制链接"}
+          </button>
+        </div>
+
+        <section className="share-members" aria-label="成员权限">
+          <header>
+            <h3>成员权限</h3>
+            <small>{data?.canManage ? "查看者可以单独获得这篇文档的编辑权限" : "仅空间管理员可以调整"}</small>
+          </header>
+          {loading ? (
+            <div className="share-members-empty">
+              <LoaderCircle size={18} className="spin" />
+              <span>正在读取成员…</span>
+            </div>
+          ) : error ? (
+            <div className="share-members-empty error" role="alert">
+              {error}
+              <button onClick={() => void reloadPermissions()}>重试</button>
+            </div>
+          ) : (
+            data?.members.map((member) => (
+              <div key={member.userId} className="share-member">
+                <span className="share-member-avatar">{member.name.slice(0, 1)}</span>
+                <span className="share-member-name">
+                  {member.name}
+                  {member.userId === data.currentUserId ? <em>（你）</em> : null}
+                  <small>{member.email}</small>
+                </span>
+                <span className={"share-member-role " + member.effectiveRole}>
+                  {member.granted && member.role === "viewer" ? "已单独授权编辑" : ROLE_LABEL[member.effectiveRole] || member.effectiveRole}
+                </span>
+                {data.canManage && member.role === "viewer" ? (
+                  <button
+                    className={"share-member-toggle " + (member.granted ? "on" : "")}
+                    disabled={busyUser === member.userId}
+                    onClick={() => void toggle(member)}
+                  >
                     {busyUser === member.userId ? <LoaderCircle size={13} className="spin" /> : member.granted ? <Check size={13} /> : <LockKeyhole size={13} />}
                     {member.granted ? "收回编辑权限" : "允许编辑"}
                   </button>
-                : null}
-            </div>)}
-        {data && !data.canManage ? <p className="share-members-note"><LockKeyhole size={13} />只读成员可以查看文档，但不能修改正文；需要编辑权限时请联系空间管理员。</p> : null}
-      </section>
+                ) : null}
+              </div>
+            ))
+          )}
+          {data && !data.canManage ? (
+            <p className="share-members-note">
+              <LockKeyhole size={13} />
+              只读成员可以查看文档，但不能修改正文；需要编辑权限时请联系空间管理员。
+            </p>
+          ) : null}
+        </section>
 
-      <section className="share-public" aria-label="公开只读链接">
-        <header><h3>公开只读链接</h3><small>拿到链接的人都能查看，不能编辑</small></header>
-        {createdUrl && <div className="share-public-created"><input aria-label="新创建的公开链接" readOnly value={createdUrl} onFocus={(event) => event.target.select()} /><button type="button" onClick={() => void navigator.clipboard.writeText(createdUrl).then(() => onNotice("链接已复制")).catch(() => onNotice("请手动复制链接"))}>复制</button></div>}
-        <div className="share-public-create">
-          <select aria-label="公开链接有效期" value={expiry} onChange={(event) => setExpiry(event.target.value)}><option value="7">7 天</option><option value="30">30 天</option><option value="custom">自定义</option><option value="0">永久</option></select>
-          {expiry === "custom" ? <input className="share-public-days" type="number" aria-label="自定义有效天数" min={1} max={90} value={customDays} onChange={(event) => setCustomDays(event.target.value)} /> : null}
-          <input className="share-public-password" type="password" aria-label="公开链接访问密码" placeholder="访问密码（可选）" minLength={4} maxLength={64} value={sharePassword} onChange={(event) => setSharePassword(event.target.value)} />
-          <button type="button" disabled={creating || !data || data.role === "viewer"} onClick={() => void createShareLink()}>{creating ? <LoaderCircle size={14} className="spin" /> : <Link2 size={14} />}创建公开链接</button>
-        </div>
-        {shareLinks.length ? <ul className="share-public-list">{shareLinks.map((item) => <li key={item.id}><div><strong>{item.creatorName}</strong><small>{new Date(item.createdAt).toLocaleString("zh-CN")} 创建 · {item.expiresAt ? new Date(item.expiresAt).toLocaleDateString("zh-CN") + " 过期" : "永久有效"}{item.hasPassword ? " · 需密码" : ""}</small></div><button type="button" onClick={() => void revokeShareLink(item.id)}><Trash2 size={13} />撤销</button></li>)}</ul> : <p className="share-public-empty">还没有公开链接。</p>}
-        <p className="share-public-warning">公开链接不需要登录即可查看，请只发给可信的人；随时可以撤销。</p>
+        <section className="share-public" aria-label="公开只读链接">
+          <header>
+            <h3>公开只读链接</h3>
+            <small>拿到链接的人都能查看，不能编辑</small>
+          </header>
+          {createdUrl && (
+            <div className="share-public-created">
+              <input aria-label="新创建的公开链接" readOnly value={createdUrl} onFocus={(event) => event.target.select()} />
+              <button
+                type="button"
+                onClick={() =>
+                  void navigator.clipboard
+                    .writeText(createdUrl)
+                    .then(() => onNotice("链接已复制"))
+                    .catch(() => onNotice("请手动复制链接"))
+                }
+              >
+                复制
+              </button>
+            </div>
+          )}
+          {canWrite && (
+            <div className="share-public-create">
+              <select aria-label="公开链接有效期" value={expiry} onChange={(event) => setExpiry(event.target.value)}>
+                <option value="7">7 天</option>
+                <option value="30">30 天</option>
+                <option value="custom">自定义</option>
+                <option value="0">永久</option>
+              </select>
+              {expiry === "custom" ? (
+                <input
+                  className="share-public-days"
+                  type="number"
+                  aria-label="自定义有效天数"
+                  min={1}
+                  max={90}
+                  value={customDays}
+                  onChange={(event) => setCustomDays(event.target.value)}
+                />
+              ) : null}
+              <input
+                className="share-public-password"
+                type="password"
+                aria-label="公开链接访问密码"
+                placeholder="访问密码（可选）"
+                minLength={4}
+                maxLength={64}
+                value={sharePassword}
+                onChange={(event) => setSharePassword(event.target.value)}
+              />
+              <button type="button" disabled={creating} onClick={() => void createShareLink()}>
+                {creating ? <LoaderCircle size={14} className="spin" /> : <Link2 size={14} />}
+                创建公开链接
+              </button>
+            </div>
+          )}
+          {shareLinks.length ? (
+            <ul className="share-public-list">
+              {shareLinks.map((item) => (
+                <li key={item.id}>
+                  <div>
+                    <strong>{item.creatorName}</strong>
+                    <small>
+                      {new Date(item.createdAt).toLocaleString("zh-CN")} 创建 ·{" "}
+                      {item.expiresAt ? new Date(item.expiresAt).toLocaleDateString("zh-CN") + " 过期" : "永久有效"}
+                      {item.hasPassword ? " · 需密码" : ""}
+                    </small>
+                  </div>
+                  {canWrite && (
+                    <button type="button" onClick={() => void revokeShareLink(item.id)}>
+                      <Trash2 size={13} />
+                      撤销
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="share-public-empty">还没有公开链接。</p>
+          )}
+          <p className="share-public-warning">公开链接不需要登录即可查看，请只发给可信的人；随时可以撤销。</p>
+        </section>
+        <small>新成员需先加入当前团队空间。链接不会改变文档权限；本地地址仅能在这台电脑上打开。</small>
+        <a href="/">前往首页管理团队</a>
       </section>
-      <small>新成员需先加入当前团队空间。链接不会改变文档权限；本地地址仅能在这台电脑上打开。</small>
-      <a href="/">前往首页管理团队</a>
-    </section>
-  </div>;
+    </div>
+  );
 }

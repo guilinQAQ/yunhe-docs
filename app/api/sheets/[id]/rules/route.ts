@@ -1,7 +1,9 @@
+import { env } from "cloudflare:workers";
 import { api, body, context, getFile, HttpError, json, mutation, writable } from "@/app/server/store";
 import { SHEET_MIME, validRange, type SheetRow } from "@/app/server/sheets";
-import { ensurePages, pageFromQuery, pickPage } from "@/app/server/sheet-pages";
-import { parseConditionalRules, parseValidationRules, sanitizeConditionalRules, sanitizeValidationRules} from "@/app/sheets/sheet-rules";
+import { ensurePages, pageFromQuery, requirePage } from "@/app/server/sheet-pages";
+import { parseConditionalRules, parseValidationRules, sanitizeConditionalRules, sanitizeValidationRules } from "@/app/sheets/sheet-rules";
+import { notifyRealtime } from "@/worker/realtime";
 
 type Params = { params: Promise<{ id: string }> };
 export const dynamic = "force-dynamic";
@@ -24,7 +26,7 @@ export async function POST(request: Request, route: Params) {
     const sheet = await ctx.db.prepare("SELECT cols, rows, updated_at FROM sheets WHERE file_id = ?").bind(id).first<SheetRow>();
     if (!sheet) throw new HttpError(404, "表格不存在或你没有访问权限。");
     const pages = await ensurePages(ctx.db, id, sheet.cols, sheet.rows);
-    const page = pickPage(pages, pageFromQuery(request));
+    const page = requirePage(pages, pageFromQuery(request));
     const input = await body(request);
     const type = String(input.type || "");
     if (type !== "conditional" && type !== "validations") throw new HttpError(400, "规则类型无效。");
@@ -48,6 +50,7 @@ export async function POST(request: Request, route: Params) {
       ctx.db.prepare("UPDATE sheets SET updated_at = ? WHERE file_id = ?").bind(now, id),
       ctx.db.prepare("UPDATE files SET updated_at = ?, version = version + 1 WHERE id = ? AND workspace_id = ?").bind(now, id, ctx.workspace.id),
     ]);
+    await notifyRealtime(env.REALTIME, id);
     return json({ conditional, validations, pageId: page.id, updatedAt: now });
   });
 }

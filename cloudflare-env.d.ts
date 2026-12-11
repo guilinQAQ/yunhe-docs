@@ -6,5 +6,6 @@ declare namespace Cloudflare {
     REALTIME?: DurableObjectNamespace;
     BROWSER?: Fetcher;
     PDF_QUEUE?: DurableObjectNamespace;
+    ALLOW_TEST_AUTH_HEADERS?: string;
   }
 }

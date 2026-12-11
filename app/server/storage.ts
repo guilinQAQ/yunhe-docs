@@ -43,3 +43,9 @@ export function createKvObjectStore(kv: KVNamespace): ObjectStore {
     },
   };
 }
+
+export function resolveObjectStore(targetEnv: { BUCKET?: R2Bucket; KV?: KVNamespace }): ObjectStore | null {
+  if (targetEnv.BUCKET) return targetEnv.BUCKET as unknown as ObjectStore;
+  if (targetEnv.KV) return createKvObjectStore(targetEnv.KV);
+  return null;
+}

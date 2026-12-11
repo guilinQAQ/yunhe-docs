@@ -9,7 +9,17 @@ const run = "share_qa_" + Date.now() + "_" + randomUUID().slice(0, 8);
 let checks = 0;
 const pass = name => console.log("PASS " + (++checks) + ": " + name);
 
-async function call(path, { method = "GET", cookie, data } = {}) {
+async function call(path, options = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await callOnce(path, options);
+    if (result.status === 503 && /worker restarted/i.test(String(result.body)) && attempt < 4) {
+      await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+      continue;
+    }
+    return result;
+  }
+}
+async function callOnce(path, { method = "GET", cookie, data } = {}) {
   const headers = { origin: base };
   if (cookie) headers.cookie = cookie;
   let body;
@@ -52,7 +62,6 @@ assert.match(created.body.link.url, /^\/share\/[0-9a-f]{64}$/);
 assert.ok(created.body.link.expiresAt);
 pass("创建公开链接返回 /share/<64位 token> 与过期时间");
 
-const token = created.body.link.url.split("/").pop();
 const publicPage = await fetch(base + created.body.link.url);
 assert.equal(publicPage.status, 200);
 const html = await publicPage.text();

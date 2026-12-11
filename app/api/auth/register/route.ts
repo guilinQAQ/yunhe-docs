@@ -2,6 +2,7 @@ import { api, body, HttpError, mutation, requireDb } from "@/app/server/store";
 import { hashPassword, validatePassword } from "@/app/server/password";
 import { createSession, pruneSessions } from "@/app/server/session";
 import { clearMockAuthCookie, displayName, jsonWithCookies, normalizeEmail } from "@/app/server/auth";
+import { isSecureRequest } from "@/app/server/auth-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,7 @@ export async function POST(request: Request) {
     }
 
     await pruneSessions(db);
-    const session = await createSession(db, userId, request.headers.get("x-forwarded-proto") === "https");
+    const session = await createSession(db, userId, isSecureRequest(request));
     return jsonWithCookies({ user: { id: userId, name, email } }, 201, [session.cookie, clearMockAuthCookie()]);
   });
 }

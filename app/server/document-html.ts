@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { DOCUMENT_MIME } from "./documents";
 
-// 公开只读分享页的服务端渲染：只输出白名单标签与转义后的文本，不加载编辑器脚本。
+// 公开只读分享页与服务端 PDF 的渲染：只输出白名单标签与转义后的文本，不加载编辑器脚本。
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!));
 }
@@ -11,7 +11,9 @@ function safeHref(value: unknown): string | null {
   try {
     const url = new URL(value);
     return ["https:", "http:", "mailto:"].includes(url.protocol) ? url.href : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function inline(node: Y.XmlText): string {
@@ -42,6 +44,15 @@ function inline(node: Y.XmlText): string {
   return result;
 }
 
+function collectImageSources(node: Y.XmlElement | Y.XmlText | Y.XmlHook, out: Set<string>): void {
+  if (!(node instanceof Y.XmlElement)) return;
+  if (node.nodeName === "image") {
+    const src = String(node.getAttribute("src") || "");
+    if (src) out.add(src);
+  }
+  for (const child of node.toArray()) collectImageSources(child, out);
+}
+
 function renderNode(node: Y.XmlElement | Y.XmlText | Y.XmlHook, imageResolver?: (src: string) => string | null): string {
   if (node instanceof Y.XmlText) return inline(node);
   if (!(node instanceof Y.XmlElement)) return "";
@@ -58,11 +69,17 @@ function renderNode(node: Y.XmlElement | Y.XmlText | Y.XmlHook, imageResolver?: 
     case "heading": {
       const level = Math.min(6, Math.max(1, Number(node.getAttribute("level")) || 2));
       const lineHeight = node.getAttribute("lineHeight");
-      const style = lineHeight && /^\d+(\.\d+)?$/.test(String(lineHeight)) ? ' style="line-height:' + String(lineHeight) + '"' : "";
-      return "<h" + level + style + ">" + children + "</h" + level + ">";
+      const align = node.getAttribute("textAlign");
+      const styles: string[] = [];
+      if (align) styles.push("text-align:" + escapeHtml(String(align)));
+      if (lineHeight && /^\d+(\.\d+)?$/.test(String(lineHeight))) styles.push("line-height:" + String(lineHeight));
+      return "<h" + level + (styles.length ? ' style="' + styles.join(";") + '"' : "") + ">" + children + "</h" + level + ">";
     }
     case "bulletList": return "<ul>" + children + "</ul>";
-    case "orderedList": { const start = Number(node.getAttribute("start")) || 1; return '<ol start="' + start + '">' + children + "</ol>"; }
+    case "orderedList": {
+      const start = Number(node.getAttribute("start")) || 1;
+      return '<ol start="' + start + '">' + children + "</ol>";
+    }
     case "listItem": return "<li>" + children + "</li>";
     case "blockquote": return "<blockquote>" + children + "</blockquote>";
     case "codeBlock": return "<pre><code>" + children + "</code></pre>";
@@ -73,7 +90,31 @@ function renderNode(node: Y.XmlElement | Y.XmlText | Y.XmlHook, imageResolver?: 
       const resolved = imageResolver?.(src);
       if (!resolved) return '<p class="share-image-missing">［图片需登录后查看］</p>';
       const alt = escapeHtml(String(node.getAttribute("alt") || "图片"));
-      return '<img class="share-public-image" src="' + escapeHtml(resolved) + '" alt="' + alt + '" loading="lazy" />';
+      const rawWidth = Number(node.getAttribute("width")) || 100;
+      const width = Math.min(100, Math.max(20, rawWidth));
+      const rawAlign = String(node.getAttribute("align") || "center");
+      const align = ["left", "center", "right"].includes(rawAlign) ? rawAlign : "center";
+      const marginStyle =
+        align === "left"
+          ? "margin-left:0;margin-right:auto"
+          : align === "right"
+            ? "margin-left:auto;margin-right:0"
+            : "margin-left:auto;margin-right:auto";
+      return (
+        '<img class="share-public-image" src="' +
+        escapeHtml(resolved) +
+        '" alt="' +
+        alt +
+        '" data-width="' +
+        width +
+        '" data-align="' +
+        align +
+        '" style="width:' +
+        width +
+        "%;display:block;" +
+        marginStyle +
+        '" loading="lazy" />'
+      );
     }
     case "table": return "<table><tbody>" + children + "</tbody></table>";
     case "tableRow": return "<tr>" + children + "</tr>";
@@ -88,21 +129,59 @@ function renderNode(node: Y.XmlElement | Y.XmlText | Y.XmlHook, imageResolver?: 
   }
 }
 
-export async function renderStoredDocumentHtml(db: D1Database, fileId: string, imageResolver?: (src: string) => string | null): Promise<{ html: string; title: string; mime: string }> {
+async function loadDocumentUpdatesIntoYDoc(db: D1Database, fileId: string, doc: Y.Doc): Promise<void> {
+  let cursor = 0;
+  while (true) {
+    const rows = await db
+      .prepare("SELECT seq, payload FROM document_updates WHERE file_id = ? AND seq > ? ORDER BY seq LIMIT 100")
+      .bind(fileId, cursor)
+      .all<{ seq: number; payload: string }>();
+    for (const row of rows.results) {
+      try {
+        Y.applyUpdate(doc, Uint8Array.from(atob(row.payload), (char) => char.charCodeAt(0)));
+      } catch {
+        // 跳过损坏的增量
+      }
+      cursor = row.seq;
+    }
+    if (rows.results.length < 100) break;
+  }
+}
+
+export async function renderStoredDocumentHtml(
+  db: D1Database,
+  fileId: string,
+  imageResolver?: (src: string) => string | null,
+): Promise<{ html: string; title: string; mime: string }> {
   const file = await db.prepare("SELECT name, mime FROM files WHERE id = ?").bind(fileId).first<{ name: string; mime: string }>();
   if (!file || file.mime !== DOCUMENT_MIME) return { html: "", title: "文档不可用", mime: "" };
   const doc = new Y.Doc();
   try {
-    let cursor = 0;
-    while (true) {
-      const rows = await db.prepare("SELECT seq, payload FROM document_updates WHERE file_id = ? AND seq > ? ORDER BY seq LIMIT 100").bind(fileId, cursor).all<{ seq: number; payload: string }>();
-      for (const row of rows.results) {
-        try { Y.applyUpdate(doc, Uint8Array.from(atob(row.payload), (char) => char.charCodeAt(0))); } catch { /* 跳过损坏的增量 */ }
-        cursor = row.seq;
-      }
-      if (rows.results.length < 100) break;
-    }
+    await loadDocumentUpdatesIntoYDoc(db, fileId, doc);
     const html = doc.getXmlFragment("default").toArray().map((node) => renderNode(node, imageResolver)).join("");
     return { html, title: file.name, mime: file.mime };
-  } finally { doc.destroy(); }
+  } finally {
+    doc.destroy();
+  }
+}
+
+export async function renderStoredDocumentHtmlAsyncImages(
+  db: D1Database,
+  fileId: string,
+  prepareImages: (sources: Set<string>) => Promise<(src: string) => string | null>,
+): Promise<{ html: string; title: string; mime: string }> {
+  const file = await db.prepare("SELECT name, mime FROM files WHERE id = ?").bind(fileId).first<{ name: string; mime: string }>();
+  if (!file || file.mime !== DOCUMENT_MIME) return { html: "", title: "文档不可用", mime: "" };
+  const doc = new Y.Doc();
+  try {
+    await loadDocumentUpdatesIntoYDoc(db, fileId, doc);
+    const nodes = doc.getXmlFragment("default").toArray();
+    const sources = new Set<string>();
+    for (const node of nodes) collectImageSources(node, sources);
+    const resolver = await prepareImages(sources);
+    const html = nodes.map((node) => renderNode(node, resolver)).join("");
+    return { html, title: file.name, mime: file.mime };
+  } finally {
+    doc.destroy();
+  }
 }

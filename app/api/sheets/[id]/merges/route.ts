@@ -1,6 +1,8 @@
+import { env } from "cloudflare:workers";
 import { api, body, context, getFile, HttpError, json, mutation, writable } from "@/app/server/store";
 import { SHEET_MIME, validRange, type SheetRange, type SheetRow } from "@/app/server/sheets";
-import { ensurePages, mergeFilter, pageCellKey, pageFromQuery, pickPage, stripPageCell, type SheetPage } from "@/app/server/sheet-pages";
+import { ensurePages, mergeFilter, pageCellKey, pageFromQuery, requirePage, stripPageCell, type SheetPage } from "@/app/server/sheet-pages";
+import { notifyRealtime } from "@/worker/realtime";
 
 type Params = { params: Promise<{ id: string }> };
 type MergeRow = { start_cell: string; end_cell: string };
@@ -30,7 +32,7 @@ export async function POST(request: Request, route: Params) {
     const sheet = await ctx.db.prepare("SELECT cols, rows, updated_at FROM sheets WHERE file_id = ?").bind(id).first<SheetRow>();
     if (!sheet) throw new HttpError(404, "表格不存在或你没有访问权限。");
     const pages = await ensurePages(ctx.db, id, sheet.cols, sheet.rows);
-    const page = pickPage(pages, pageFromQuery(request));
+    const page = requirePage(pages, pageFromQuery(request));
     const input = await body(request);
     if (typeof input.merge !== "boolean") throw new HttpError(400, "请指定合并还是取消合并。");
     const target = validRange(input.start, input.end, page.cols, page.rows, 200);
@@ -56,6 +58,7 @@ export async function POST(request: Request, route: Params) {
         ctx.db.prepare("UPDATE files SET updated_at = ?, version = version + 1 WHERE id = ? AND workspace_id = ?").bind(now, id, ctx.workspace.id),
       ]);
     }
+    await notifyRealtime(env.REALTIME, id);
     return json({ merges: await listMerges(ctx, id, page), pageId: page.id, updatedAt: now });
   });
 }

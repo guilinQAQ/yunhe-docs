@@ -1,7 +1,8 @@
 import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
-import { hasRealtimeAccess } from "./realtime-auth";
+import { resolveRealtimeRole } from "./realtime-auth";
+import { isTrustedOrigin } from "../app/server/auth-guard";
 
 const worker = {
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
@@ -10,10 +11,14 @@ const worker = {
     const url = new URL(request.url);
     const realtime = /^\/api\/realtime\/([0-9a-f-]{36})$/i.exec(url.pathname);
     if (realtime && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
-      if (!(await hasRealtimeAccess(request, env, realtime[1]))) return new Response("Unauthorized", { status: 401 });
+      if (!isTrustedOrigin(request)) return new Response("Forbidden", { status: 403 });
+      const role = await resolveRealtimeRole(request, env, realtime[1]);
+      if (!role) return new Response("Unauthorized", { status: 401 });
       if (!env.REALTIME) return new Response("Realtime unavailable", { status: 503 });
       const stub = env.REALTIME.get(env.REALTIME.idFromName(realtime[1]));
-      return stub.fetch(request);
+      const headers = new Headers(request.headers);
+      headers.set("x-yunhe-role", role);
+      return stub.fetch(new Request(request, { headers }));
     }
     let binding = ctx.props?.CONNECTORS;
     // Local preview emulates the same request-scoped capability. This branch and

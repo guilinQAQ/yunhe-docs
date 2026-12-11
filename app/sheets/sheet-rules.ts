@@ -38,8 +38,12 @@ export function cellInRange(cell: string, range: string): boolean {
 }
 
 function numberValue(value: string): number | null {
-  const trimmed = value.trim().replace(/,/g, "");
+  const trimmed = value.trim().replace(/^[¥￥$]\s*/, "").replace(/,/g, "");
   if (!trimmed) return null;
+  if (trimmed.endsWith("%")) {
+    const pct = Number(trimmed.slice(0, -1).trim());
+    return Number.isFinite(pct) ? pct : null;
+  }
   const number = Number(trimmed);
   return Number.isFinite(number) ? number : null;
 }
@@ -51,14 +55,14 @@ export function conditionalMatches(value: string, rule: ConditionalRule): boolea
   const left = a === null ? value.trim() : a;
   const right = b === null ? rule.value1.trim() : b;
   switch (rule.operator) {
-    case "gt": return (a ?? 0) > (b ?? 0);
-    case "gte": return (a ?? 0) >= (b ?? 0);
-    case "lt": return (a ?? 0) < (b ?? 0);
-    case "lte": return (a ?? 0) <= (b ?? 0);
-    case "eq": return typeof left === "number" && typeof right === "number" ? left === right : String(left).toLowerCase() === String(right).toLowerCase();
-    case "neq": return typeof left === "number" && typeof right === "number" ? left !== right : String(left).toLowerCase() !== String(right).toLowerCase();
+    case "gt": return a !== null && b !== null && a > b;
+    case "gte": return a !== null && b !== null && a >= b;
+    case "lt": return a !== null && b !== null && a < b;
+    case "lte": return a !== null && b !== null && a <= b;
+    case "eq": return value.trim() !== "" && (typeof left === "number" && typeof right === "number" ? left === right : String(left).toLowerCase() === String(right).toLowerCase());
+    case "neq": return value.trim() !== "" && (typeof left === "number" && typeof right === "number" ? left !== right : String(left).toLowerCase() !== String(right).toLowerCase());
     case "between": return a !== null && b !== null && c !== null && a >= Math.min(b, c) && a <= Math.max(b, c);
-    case "contains": return value.toLowerCase().includes(rule.value1.toLowerCase());
+    case "contains": return Boolean(rule.value1) && Boolean(value) && value.toLowerCase().includes(rule.value1.toLowerCase());
     default: return false;
   }
 }

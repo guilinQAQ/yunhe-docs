@@ -9,11 +9,12 @@ type Props = {
   range: string;
   conditional: ConditionalRule[];
   validations: ValidationRule[];
+  canEdit?: boolean;
   onClose: () => void;
   onSave: (mode: "conditional" | "validation", rules: Array<ConditionalRule | ValidationRule>) => Promise<void>;
 };
 
-export default function SheetRulesPanel({ mode, range, conditional, validations, onClose, onSave }: Props) {
+export default function SheetRulesPanel({ mode, range, conditional, validations, canEdit = true, onClose, onSave }: Props) {
   const [operator, setOperator] = useState<ConditionalOperator>("gt");
   const [value1, setValue1] = useState("");
   const [value2, setValue2] = useState("");
@@ -89,10 +90,10 @@ export default function SheetRulesPanel({ mode, range, conditional, validations,
         {ruleList.length ? ruleList.map((rule) => <div className="sheet-rules-item" key={rule.id}>
           <span className={"sheet-rule-dot " + (mode === "conditional" ? "conditional" : "validation")}/>
           <span className="sheet-rule-label">{describe(rule)}</span>
-          <button type="button" onClick={() => setRuleList((previous) => previous.filter((item) => item.id !== rule.id))} title="删除规则" aria-label="删除规则"><Trash2 size={14}/></button>
-        </div>) : <p className="sheet-rules-empty">还没有规则。设置一条规则后点“保存规则”。</p>}
+          {canEdit && <button type="button" onClick={() => setRuleList((previous) => previous.filter((item) => item.id !== rule.id))} title="删除规则" aria-label="删除规则"><Trash2 size={14}/></button>}
+        </div>) : <p className="sheet-rules-empty">{canEdit ? "还没有规则。设置一条规则后点“保存规则”。" : "当前工作表暂未设置规则。"}</p>}
       </div>
-      <div className="sheet-rules-form">
+      {canEdit && <div className="sheet-rules-form">
         {mode === "conditional" ? <>
           <div className="sheet-rules-grid">
             <label><span>运算符</span><select value={operator} onChange={(event) => setOperator(event.target.value as ConditionalOperator)}>{CONDITIONAL_OPERATORS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
@@ -120,8 +121,8 @@ export default function SheetRulesPanel({ mode, range, conditional, validations,
           </div>
         </>}
         {error && <p className="sheet-rules-error" role="alert">{error}</p>}
-      </div>
-      <footer><button type="button" className="sheet-rules-cancel" onClick={onClose}>取消</button><button type="button" className="sheet-rules-save" onClick={() => void save()} disabled={saving}>{saving ? "保存中…" : "保存规则"}</button></footer>
+      </div>}
+      <footer><button type="button" className="sheet-rules-cancel" onClick={onClose}>{canEdit ? "取消" : "关闭"}</button>{canEdit && <button type="button" className="sheet-rules-save" onClick={() => void save()} disabled={saving}>{saving ? "保存中…" : "保存规则"}</button>}</footer>
     </section>
   </div>;
 }

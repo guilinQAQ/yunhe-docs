@@ -1,6 +1,8 @@
+import { env } from "cloudflare:workers";
 import { api, body, context, getFile, HttpError, json, mutation, writable } from "@/app/server/store";
 import { assertCellInsideSheet, SHEET_MIME, validCell, validStyle, type SheetRow } from "@/app/server/sheets";
-import { ensurePages, pageCellKey, pageFromQuery, pickPage } from "@/app/server/sheet-pages";
+import { ensurePages, pageCellKey, pageFromQuery, requirePage } from "@/app/server/sheet-pages";
+import { notifyRealtime } from "@/worker/realtime";
 
 type Params = { params: Promise<{ id: string }> };
 export const dynamic = "force-dynamic";
@@ -16,7 +18,7 @@ export async function POST(request: Request, route: Params) {
     const sheet = await ctx.db.prepare("SELECT cols, rows, updated_at FROM sheets WHERE file_id = ?").bind(id).first<SheetRow>();
     if (!sheet) throw new HttpError(404, "表格不存在或你没有访问权限。");
     const pages = await ensurePages(ctx.db, id, sheet.cols, sheet.rows);
-    const page = pickPage(pages, pageFromQuery(request));
+    const page = requirePage(pages, pageFromQuery(request));
     const input = await body(request);
     if (!Array.isArray(input.cells) || !input.cells.length || input.cells.length > 100) throw new HttpError(400, "一次最多设置 100 个单元格的格式。");
     const now = new Date().toISOString();
@@ -47,6 +49,7 @@ export async function POST(request: Request, route: Params) {
     statements.push(ctx.db.prepare("UPDATE sheets SET updated_at = ? WHERE file_id = ?").bind(now, id));
     statements.push(ctx.db.prepare("UPDATE files SET updated_at = ?, version = version + 1 WHERE id = ? AND workspace_id = ?").bind(now, id, ctx.workspace.id));
     await ctx.db.batch(statements);
+    await notifyRealtime(env.REALTIME, id);
     return json({
       cells: rows.map(({ cell, key, style }) => {
         const base = current.get(key);

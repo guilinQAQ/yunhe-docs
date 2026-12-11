@@ -35,10 +35,10 @@ export function renderDocument(node: JSONContent): string {
   const inner = (node.content || []).map(renderDocument).join("");
   switch (node.type) {
     case "doc": return inner;
-    case "paragraph": return `<p${alignmentStyle(node.attrs?.textAlign)}>${inner || "<br>"}</p>`;
+    case "paragraph": return `<p${blockStyle(node.attrs?.textAlign, node.attrs?.lineHeight)}>${inner || "<br>"}</p>`;
     case "heading": {
       const level = [1,2,3,4,5,6].includes(node.attrs?.level) ? node.attrs!.level : 2;
-      return `<h${level}${alignmentStyle(node.attrs?.textAlign)}>${inner}</h${level}>`;
+      return `<h${level}${blockStyle(node.attrs?.textAlign, node.attrs?.lineHeight)}>${inner}</h${level}>`;
     }
     case "table": return `<table><tbody>${inner}</tbody></table>`;
     case "tableRow": return `<tr>${inner}</tr>`;
@@ -76,6 +76,15 @@ function alignmentStyle(value: unknown, prefix = ""): string {
   return prefix ? ` style="text-align:${align}"` : ` style="text-align:${align}"`;
 }
 
+function blockStyle(alignValue: unknown, lineHeightValue: unknown): string {
+  const styles: string[] = [];
+  const align = String(alignValue || "");
+  if (["left", "center", "right", "justify"].includes(align)) styles.push(`text-align:${align}`);
+  const lh = String(lineHeightValue || "");
+  if (/^\d+(\.\d+)?$/.test(lh)) styles.push(`line-height:${lh}`);
+  return styles.length ? ` style="${styles.join(";")}"` : "";
+}
+
 export function createDocumentHtml(title: string, document: JSONContent) {
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -84,6 +93,7 @@ export function createDocumentHtml(title: string, document: JSONContent) {
 body{font:16px/1.9 system-ui,'Microsoft YaHei',sans-serif;color:#303c46;max-width:820px;margin:48px auto;padding:0 32px;overflow-wrap:anywhere}
 h1,h2,h3{line-height:1.5}header{border-bottom:1px solid #e3e9e6;padding-bottom:20px;margin-bottom:30px}header h1{margin:0;font-size:30px}p{margin:0 0 1em;white-space:pre-wrap}
 a{color:#267958}blockquote{border-left:3px solid #99b5a7;background:#f5f9f6;padding:8px 20px;margin:20px 0}pre{background:#f3f5f7;padding:18px;border-radius:6px;white-space:pre-wrap}code{font-family:Consolas,monospace}hr{border:0;border-top:1px solid #e1e7e4}li p{margin:.2em 0}
+table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #cfdcd5;padding:8px 10px;vertical-align:top}th{background:#f2f8f4;text-align:left}
 @media print{body{max-width:none;margin:0;padding:0;font-size:11pt}h1,h2,h3{break-after:avoid}pre,blockquote{break-inside:avoid}img{max-width:100%;height:auto}@page{margin:20mm}}
 </style></head><body><header><h1>${escapeHtml(title)}</h1></header><main>${renderDocument(document)}</main></body></html>`;
 }

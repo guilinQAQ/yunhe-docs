@@ -15,9 +15,15 @@ if (managedLinux && command === "build") {
 }
 
 // Import in this process so the preview owner retains its PID and signals.
+// Windows 非正常关闭窗口或进程终止后，遗留的 .vinext/dev/lock.json 在 PID 被系统复用时会误报已运行；
+// 改由 Vite server.strictPort 的真实端口占用检查保证单实例。
+if (!managedLinux && command === "dev") {
+  process.env.VINEXT_NO_DEV_LOCK ??= "1";
+}
 const cli = new URL(managedLinux
   ? "../node_modules/vite/bin/vite.js"
   : "../node_modules/vinext/dist/cli.js", import.meta.url);
+const hasPortArg = args.some((arg) => arg === "--port" || arg.startsWith("--port="));
 process.argv = [process.execPath, fileURLToPath(cli), command,
-  ...(!managedLinux && command === "dev" ? ["--port", "5173"] : []), ...args];
+  ...(!managedLinux && command === "dev" && !hasPortArg ? ["--port", "5173"] : []), ...args];
 await import(cli.href);

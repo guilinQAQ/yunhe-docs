@@ -80,7 +80,7 @@ export default function ImportForm() {
       });
       const data = (await response.json().catch(() => ({}))) as { id?: string; error?: string };
       if (!response.ok) throw new Error(data.error || "创建文档失败，请重试。");
-      window.location.href = "/docs/" + data.id;
+      window.location.assign("/docs/" + data.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "创建文档失败，请重试。");
       setCreating(false);

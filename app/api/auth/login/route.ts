@@ -2,6 +2,7 @@ import { api, body, HttpError, mutation, requireDb } from "@/app/server/store";
 import { verifyPassword } from "@/app/server/password";
 import { createSession, pruneSessions } from "@/app/server/session";
 import { clearMockAuthCookie, jsonWithCookies, normalizeEmail } from "@/app/server/auth";
+import { isSecureRequest } from "@/app/server/auth-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
       throw new HttpError(401, "邮箱或密码不正确。");
     }
     await pruneSessions(db);
-    const session = await createSession(db, row.id, request.headers.get("x-forwarded-proto") === "https");
+    const session = await createSession(db, row.id, isSecureRequest(request));
     return jsonWithCookies({ user: { id: row.id, name: row.name, email: row.email } }, 200, [session.cookie, clearMockAuthCookie()]);
   });
 }

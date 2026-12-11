@@ -201,3 +201,25 @@ export const sheetPages = sqliteTable("sheet_pages", {
   charts: text("charts").notNull().default("[]"),
   pivot: text("pivot").notNull().default(""),
 }, (t) => [uniqueIndex("sheet_pages_file_name_idx").on(t.fileId, sql`${t.name} COLLATE NOCASE`), index("sheet_pages_file_idx").on(t.fileId, t.position)]);
+
+export const pdfJobs = sqliteTable("pdf_jobs", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  workspaceId: text("workspace_id").notNull(),
+  fileId: text("file_id").notNull(),
+  kind: text("kind").notNull(),
+  pageId: text("page_id"),
+  status: text("status").notNull().default("queued"),
+  attempts: integer("attempts").notNull().default(0),
+  error: text("error"),
+  r2Key: text("r2_key"),
+  notBefore: text("not_before").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+}, (t) => [index("pdf_jobs_user_idx").on(t.userId, t.createdAt), index("pdf_jobs_status_idx").on(t.status, t.notBefore)]);
+
+export const pdfWorkerLock = sqliteTable("pdf_worker_lock", {
+  id: text("id").primaryKey(),
+  expiresAt: text("expires_at").notNull(),
+});

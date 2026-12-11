@@ -17,10 +17,9 @@ jobs:
       - run: npm ci
       - name: TypeScript
         run: node node_modules/typescript/bin/tsc --noEmit
+      - name: ESLint
+        run: npm run lint
       - name: Offline unit tests
-        run: |
-          node tests/document-export.test.mjs
-          node tests/word-export.test.mjs
-          node tests/document-versions.test.mjs
+        run: npm test
       - name: Production build
         run: node scripts/run-framework.mjs build

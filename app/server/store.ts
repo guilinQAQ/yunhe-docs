@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
-import { createKvObjectStore, type ObjectStore } from "./storage";
+import { resolveObjectStore, type ObjectStore } from "./storage";
+import { isTrustedOrigin } from "./auth-guard";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 
 export type Role = "owner" | "editor" | "viewer";
@@ -32,30 +33,19 @@ export async function api(action: () => Promise<Response>) {
   }
 }
 export function mutation(request: Request) {
-  const origin = request.headers.get("origin");
-  if (!origin || request.headers.get("sec-fetch-site") === "cross-site") {
+  if (request.headers.get("sec-fetch-site") === "cross-site" || !isTrustedOrigin(request)) {
     throw new HttpError(403, "请从本站页面提交操作。");
   }
-  // 反向代理（例如 cloudflared 隧道）会把 Host 改成本机地址，Origin 仍是公网域名，
-  // 这里把代理转发头也当作可信来源一起比对。
-  const allowed = new Set<string>([new URL(request.url).origin]);
-  const forwardedHost = request.headers.get("x-forwarded-host");
-  const forwardedProto = request.headers.get("x-forwarded-proto") || "https";
-  if (forwardedHost) allowed.add(forwardedProto + "://" + forwardedHost);
-  // 反向代理会保留浏览器访问的 Host（请求实际打到本站），据此补上公网来源。
-  const host = request.headers.get("host");
-  if (host) { allowed.add("https://" + host); allowed.add("http://" + host); }
-  if (!allowed.has(origin)) throw new HttpError(403, "请从本站页面提交操作。");
 }
-export async function body(request: Request): Promise<Record<string, unknown>> {
+export async function bodyWithLimit(request: Request, maxBytes = 32_768): Promise<Record<string, unknown>> {
   if (!request.headers.get("content-type")?.includes("application/json")) throw new HttpError(415, "请提交 JSON 数据。");
   const length = Number(request.headers.get("content-length") || "0");
-  if (length > 32_768) throw new HttpError(413, "提交内容过大。");
+  if (length > maxBytes) throw new HttpError(413, "提交内容过大。");
   if (!request.body) throw new HttpError(400, "数据格式无效。");
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) { const { done, value } = await reader.read(); if (done) break; total += value.byteLength; if (total > 32_768) { await reader.cancel(); throw new HttpError(413, "提交内容过大。"); } chunks.push(value); }
+  while (true) { const { done, value } = await reader.read(); if (done) break; total += value.byteLength; if (total > maxBytes) { await reader.cancel(); throw new HttpError(413, "提交内容过大。"); } chunks.push(value); }
   const data = new Uint8Array(total); let offset = 0;
   for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.byteLength; }
   const raw = new TextDecoder().decode(data);
@@ -63,6 +53,9 @@ export async function body(request: Request): Promise<Record<string, unknown>> {
   try { value = JSON.parse(raw); } catch { throw new HttpError(400, "数据格式无效。"); }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "数据格式无效。");
   return value as Record<string, unknown>;
+}
+export async function body(request: Request): Promise<Record<string, unknown>> {
+  return bodyWithLimit(request, 32_768);
 }
 export function validName(value: unknown) {
   if (typeof value !== "string") throw new HttpError(400, "请输入文件名称。");
@@ -98,13 +91,13 @@ export function requireDb(): D1Database {
 export async function context(fileId?: string): Promise<Context> {
   const identity = await getChatGPTUser();
   if (!identity) throw new HttpError(401, "请先登录云合账号，再访问你的协作空间。");
-  const bucket = env.BUCKET ? (env.BUCKET as unknown as ObjectStore) : env.KV ? createKvObjectStore(env.KV) : null;
+  const bucket = resolveObjectStore(env);
   if (!env.DB || !bucket) throw new HttpError(503, "存储服务正在准备，请稍后重试。");
   const db = env.DB;
   const now = new Date().toISOString();
   const user = { id: identity.userId, name: identity.displayName, email: identity.email };
   const personalId = `ws_${(await hash(user.id)).slice(0, 32)}`;
-  await db.prepare("INSERT INTO users (id, name, email, active_workspace_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, email = excluded.email")
+  await db.prepare("INSERT INTO users (id, name, email, active_workspace_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, email = excluded.email WHERE NOT EXISTS (SELECT 1 FROM user_credentials c WHERE c.user_id = users.id)")
     .bind(user.id, user.name, user.email, personalId, now).run();
   const results = await db.batch([
     db.prepare("INSERT OR IGNORE INTO workspaces (id, name, created_at) VALUES (?, ?, ?)").bind(personalId, "我的协作空间", now),
@@ -129,7 +122,7 @@ export async function context(fileId?: string): Promise<Context> {
 }
 
 async function seedWorkspace(db: D1Database, bucket: ObjectStore, workspaceId: string, userId: string, now: string) {
-  const welcome = "# 欢迎来到云合\n\n这是属于你的真实在线协作空间。文件与操作记录存储在云端。\n\n## 开始协作\n\n1. 点击「上传文件」，上传你的第一个文件（单个不超过 20 MB）。\n2. 创建文件夹，整理项目资料。\n3. 先为指定同事开放站点访问权限，再点击「邀请成员」复制邀请链接。\n4. 对方使用 ChatGPT 登录后打开链接，即可加入这个空间。\n\n管理员可以管理成员；编辑者可以上传、整理和评论；查看者可以浏览、下载和收藏。\n\n文件删除后会进入回收站，恢复后可继续使用。只有管理员可以永久删除回收站内容。\n";
+  const welcome = "# 欢迎来到云合\n\n这是属于你的真实在线协作空间。文件与操作记录存储在云端。\n\n## 开始协作\n\n1. 点击「上传文件」，上传你的第一个文件（单个不超过 20 MB）。\n2. 创建文件夹，整理项目资料。\n3. 点击「邀请成员」生成并复制团队邀请链接。\n4. 同事登录云合账号后打开邀请链接，即可加入这个空间。\n\n管理员可以管理成员；编辑者可以上传、整理和评论；查看者可以浏览、下载和收藏。\n\n文件删除后会进入回收站，恢复后可继续使用。只有管理员可以永久删除回收站内容。\n";
   const guide = "# 团队文件约定\n\n这是一份可以下载使用的示例说明文档。\n\n- 项目资料：保存正在进行的项目文件。\n- 团队文档：保存规范、会议记录与共享资料。\n- 设计素材：保存图片、演示文稿等资源。\n\n建议在文件名中包含清晰主题与日期，例如：产品讨论_2026-10-23.md。\n\n上传的文件仅对空间成员可见。请根据工作需要分配编辑或查看权限。\n";
   const folders = ["项目资料", "团队文档", "设计素材"];
   const statements: D1PreparedStatement[] = folders.map((name, i) => db.prepare("INSERT OR IGNORE INTO files (id, workspace_id, parent_id, name, kind, mime, size, owner_id, trashed, version, created_at, updated_at) VALUES (?, ?, NULL, ?, 'folder', '', 0, ?, 0, 1, ?, ?)")

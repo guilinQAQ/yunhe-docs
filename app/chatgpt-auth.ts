@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { env } from "cloudflare:workers";
 import { parseCookies, resolveSessionUser, SESSION_COOKIE } from "./server/session";
+import { resolveFallbackHeaderIdentity } from "./server/auth-guard";
 
 export type ChatGPTUser = {
   userId: string;
@@ -10,19 +11,13 @@ export type ChatGPTUser = {
   fullName: string | null;
 };
 
-const USER_ID_HEADER = "oai-authenticated-user-id";
-const USER_EMAIL_HEADER = "oai-authenticated-user-email";
-const USER_FULL_NAME_HEADER = "oai-authenticated-user-full-name";
-const USER_FULL_NAME_ENCODING_HEADER =
-  "oai-authenticated-user-full-name-encoding";
-const PERCENT_ENCODED_UTF8 = "percent-encoded-utf-8";
-const SIGN_IN_PATH = "/signin-with-chatgpt";
+const SIGN_IN_PATH = "/login";
+const LEGACY_SIGN_IN_PATH = "/signin-with-chatgpt";
 const SIGN_OUT_PATH = "/signout-with-chatgpt";
 const CALLBACK_PATH = "/callback";
 
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
   const requestHeaders = await headers();
-  // 本地账号的会话优先；没有会话时再回退到托管平台注入的身份头（部署后的真实登录）。
   const sessionToken = parseCookies(requestHeaders.get("cookie"))[SESSION_COOKIE];
   if (sessionToken && env.DB) {
     const sessionUser = await resolveSessionUser(env.DB, sessionToken);
@@ -35,23 +30,10 @@ export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
       };
     }
   }
-  const userId = requestHeaders.get(USER_ID_HEADER);
-  const email = requestHeaders.get(USER_EMAIL_HEADER);
-  if (!userId || !email) return null;
-
-  const encodedFullName = requestHeaders.get(USER_FULL_NAME_HEADER);
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get(USER_FULL_NAME_ENCODING_HEADER) === PERCENT_ENCODED_UTF8
-      ? safeDecodeURIComponent(encodedFullName)
-      : null;
-
-  return {
-    userId,
-    displayName: fullName ?? email,
-    email,
-    fullName,
-  };
+  return resolveFallbackHeaderIdentity(requestHeaders, {
+    isDev: Boolean(import.meta.env.DEV),
+    allowTestAuthHeaders: env.ALLOW_TEST_AUTH_HEADERS === "1",
+  });
 }
 
 export async function requireChatGPTUser(
@@ -91,15 +73,8 @@ function safeRelativeReturnPath(value: string): string {
 function isReservedAuthPath(pathname: string): boolean {
   return (
     pathname === SIGN_IN_PATH ||
+    pathname === LEGACY_SIGN_IN_PATH ||
     pathname === SIGN_OUT_PATH ||
     pathname === CALLBACK_PATH
   );
-}
-
-function safeDecodeURIComponent(value: string): string | null {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return null;
-  }
 }

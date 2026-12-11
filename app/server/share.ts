@@ -43,3 +43,8 @@ export async function shareAccessCookie(tokenHash: string, passwordHash: string)
   const value = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return { name: "yunhe_share_" + tokenHash.slice(0, 16), value };
 }
+
+export function isShareLinkExpired(expiresAt: string | null | undefined): boolean {
+  if (!expiresAt) return false;
+  return new Date(expiresAt).getTime() <= Date.now();
+}

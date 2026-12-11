@@ -174,25 +174,38 @@ export default function HistoryPanel({id,editor,canEdit,onClose,onNotice}:{id:st
   const [comparing,setComparing]=useState(false);
   const [compareError,setCompareError]=useState("");
 
+  const fetchVersions=useCallback(async()=>{
+    const data=await apiRequest<{versions:HistoryVersion[]}>("/api/documents/"+id+"/versions?limit=30");
+    return data.versions;
+  },[id]);
+
+  const fetchDetail=useCallback(async(versionId:string)=>{
+    const data=await apiRequest<{version:HistoryDetail}>("/api/documents/"+id+"/versions/"+versionId);
+    return data.version;
+  },[id]);
+
   const loadList=useCallback(async()=>{
     try{
       setError("");
-      const data=await apiRequest<{versions:HistoryVersion[]}>("/api/documents/"+id+"/versions?limit=30");
-      setVersions(data.versions);
+      const list=await fetchVersions();
+      setVersions(list);
+      if(list.length){
+        setReading(true);
+        try{setSelected(await fetchDetail(list[0].id));}finally{setReading(false);}
+      }
     }catch(cause){
       setError(cause instanceof Error?cause.message:"历史版本加载失败");
     }finally{setLoading(false);}
-  },[id]);
+  },[fetchVersions,fetchDetail]);
 
   const open=useCallback(async(summary:HistoryVersion)=>{
     setReading(true);setConfirming(false);
     try{
-      const data=await apiRequest<{version:HistoryDetail}>("/api/documents/"+id+"/versions/"+summary.id);
-      setSelected(data.version);
+      setSelected(await fetchDetail(summary.id));
     }catch(cause){
       setError(cause instanceof Error?cause.message:"版本内容读取失败");
     }finally{setReading(false);}
-  },[id]);
+  },[fetchDetail]);
 
   const currentText=useCallback(()=>{
     if(!editor)return "";
@@ -209,10 +222,21 @@ export default function HistoryPanel({id,editor,canEdit,onClose,onNotice}:{id:st
     return text;
   },[id,currentText]);
 
-  useEffect(()=>{void loadList();},[loadList]);
   useEffect(()=>{
-    if(!loading&&!selected&&versions.length)void open(versions[0]);
-  },[loading,selected,versions,open]);
+    let active=true;
+    fetchVersions()
+      .then(async list=>{
+        if(!active)return;
+        setVersions(list);
+        if(list.length){
+          const first=await fetchDetail(list[0].id);
+          if(active)setSelected(first);
+        }
+      })
+      .catch(cause=>{if(active)setError(cause instanceof Error?cause.message:"历史版本加载失败");})
+      .finally(()=>{if(active)setLoading(false);});
+    return()=>{active=false;};
+  },[fetchVersions,fetchDetail]);
 
   useEffect(()=>{
     if(!compareOpen)return;

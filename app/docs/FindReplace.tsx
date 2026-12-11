@@ -17,7 +17,10 @@ export default function FindReplace({ editor, canEdit, onClose }: Props) {
   const [revision, setRevision] = useState(0), [message, setMessage] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const key = useMemo(() => new PluginKey<{ options: SearchOptions; decorations: DecorationSet }>("yunhe-document-search"), []);
-  const matches: SearchMatch[] = useMemo(() => editor ? findDocumentMatches(editor.state.doc, query, caseSensitive) : [], [editor, query, caseSensitive, revision]);
+  const matches: SearchMatch[] = useMemo(() => {
+    if (!editor || revision < 0) return [];
+    return findDocumentMatches(editor.state.doc, query, caseSensitive);
+  }, [editor, query, caseSensitive, revision]);
   const index = Math.min(active, Math.max(0, matches.length - 1));
 
   useEffect(() => { input.current?.focus(); }, []);

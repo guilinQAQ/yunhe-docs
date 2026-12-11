@@ -1,6 +1,8 @@
+import { env } from "cloudflare:workers";
 import { activity, api, body, context, getFile, HttpError, json, mutation, RouteParams, uniqueName, validName, writable } from "@/app/server/store";
 import { SHEET_MIME, validCols, validRows, type SheetRow } from "@/app/server/sheets";
-import { ensurePages, legacyPage, mergeFilter, pageFilter, pageFromQuery, pickPage, stripPageCell, validPageDims, type SheetPage } from "@/app/server/sheet-pages";
+import { ensurePages, legacyPage, mergeFilter, pageFilter, pageFromQuery, pickPage, pruneOutOfBoundsMergesStatements, requirePage, stripPageCell, validPageDims, type SheetPage } from "@/app/server/sheet-pages";
+import { notifyRealtime } from "@/worker/realtime";
 import { parseConditionalRules, parseValidationRules } from "@/app/sheets/sheet-rules";
 import { parseCharts } from "@/app/sheets/sheet-charts";
 import { parsePivot } from "@/app/sheets/sheet-pivot";
@@ -70,21 +72,24 @@ export async function PATCH(request: Request, route: RouteParams) {
     if (!keys.length || keys.some((key) => !["name", "cols", "rows"].includes(key))) throw new HttpError(400, "未提供有效的表格操作。");
     const sheet = await sheetMeta(ctx, id);
     const pages = await ensurePages(ctx.db, id, sheet.cols, sheet.rows);
-    const page = pickPage(pages, pageFromQuery(request));
+    const page = requirePage(pages, pageFromQuery(request));
     const now = new Date().toISOString();
     const name = "name" in input ? validName(input.name) : file.name;
     const cols = "cols" in input ? validCols(input.cols) : page.cols;
     const rows = "rows" in input ? validRows(input.rows) : page.rows;
     const dims = validPageDims(cols, rows);
     if (name !== file.name) await uniqueName(ctx, name, file.parent_id, id);
+    const staleMerges = await pruneOutOfBoundsMergesStatements(ctx.db, id, page.id, dims.cols, dims.rows);
     const changes: D1PreparedStatement[] = [
       ctx.db.prepare("UPDATE files SET name = ?, updated_at = ?, version = version + 1 WHERE id = ? AND workspace_id = ?").bind(name, now, id, ctx.workspace.id),
       ctx.db.prepare("UPDATE sheet_pages SET cols = ?, rows = ?, updated_at = ? WHERE id = ? AND file_id = ?").bind(dims.cols, dims.rows, now, page.id, id),
       ctx.db.prepare("UPDATE sheets SET updated_at = ? WHERE file_id = ?").bind(now, id),
+      ...staleMerges,
     ];
     if (legacyPage(id, page.id)) changes.push(ctx.db.prepare("UPDATE sheets SET cols = ?, rows = ? WHERE file_id = ?").bind(dims.cols, dims.rows, id));
     if (name !== file.name) changes.push(activity(ctx, "重命名了表格", file.name + " → " + name));
     await ctx.db.batch(changes);
+    await notifyRealtime(env.REALTIME, id);
     const next = await ensurePages(ctx.db, id, sheet.cols, sheet.rows);
     return json({ sheet: { id, name, cols: dims.cols, rows: dims.rows, updatedAt: now, role: ctx.workspace.role, pageId: page.id, pageName: page.name, pages: pageView(next) } });
   });

@@ -18,7 +18,7 @@ node scripts/lan-address.mjs 5173
 echo 启动后浏览器打开本机地址 http://127.0.0.1:5173 ，同学打开上面列出的局域网地址。
 echo 保持本窗口打开；按 Ctrl+C 可停止服务。
 echo.
-node scripts/run-framework.mjs dev --hostname 0.0.0.0
+node scripts/run-framework.mjs dev --hostname 0.0.0.0 --strictPort
 echo.
 echo 服务已停止。如有错误，请保留上方提示供排查。
 pause

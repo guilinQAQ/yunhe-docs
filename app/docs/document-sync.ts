@@ -106,6 +106,7 @@ export class DocumentSync {
         // POST acknowledgements never advance the read cursor: other users' updates may precede this write.
         this.pending.delete(item.updateId);try{localStorage.removeItem(this.key(item.updateId));}catch{}
         this.publish({connected:true,error:this.storageWarning,savedAt:Date.now()});
+        try { if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") window.dispatchEvent(new Event("yunhe:document-saved")); } catch {}
       }
     }catch(error){this.fail(error);}finally{this.sending=false;this.publish();}
   }

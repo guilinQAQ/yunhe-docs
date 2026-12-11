@@ -1,5 +1,6 @@
 import { activity, api, body, checkParent, context, getFile, HttpError, json, mutation, owner, parentValue, RouteParams, treeSql, uniqueName, validName, writable } from "@/app/server/store";
 import { DOCUMENT_MIME, documentText } from "@/app/server/documents";
+import { FILE_DELETE_CHILD_TABLES } from "@/app/server/file-cleanup";
 export const dynamic = "force-dynamic";
 export async function GET(_request: Request, route: RouteParams) {
   return api(async () => {
@@ -80,8 +81,10 @@ export async function DELETE(request: Request, route: RouteParams) {
     const ids = descendants.results.map((row) => row.id);
     const imageRows = await ctx.db.prepare(`${treeSql} SELECT d.object_key FROM document_images d JOIN tree t ON d.file_id = t.id`)
       .bind(id, ctx.workspace.id, ctx.workspace.id).all<{ object_key: string }>();
+    const pdfRows = await ctx.db.prepare(`${treeSql} SELECT p.r2_key FROM pdf_jobs p JOIN tree t ON p.file_id = t.id WHERE p.r2_key IS NOT NULL`)
+      .bind(id, ctx.workspace.id, ctx.workspace.id).all<{ r2_key: string }>();
     const children: D1PreparedStatement[] = [];
-    for (const table of ["notifications", "document_images", "document_versions", "document_updates", "document_presence", "comments", "stars", "file_grants", "sheet_pages"]) {
+    for (const table of FILE_DELETE_CHILD_TABLES) {
       for (let i = 0; i < ids.length; i += 50) {
         const chunk = ids.slice(i, i + 50);
         children.push(ctx.db.prepare(`DELETE FROM ${table} WHERE file_id IN (${chunk.map(() => "?").join(",")})`).bind(...chunk));
@@ -98,6 +101,7 @@ export async function DELETE(request: Request, route: RouteParams) {
     const keys = [
       ...descendants.results.flatMap((f) => f.object_key ? [f.object_key] : []),
       ...imageRows.results.map((row) => row.object_key),
+      ...pdfRows.results.map((row) => row.r2_key),
     ];
     for (let i = 0; i < keys.length; i += 100) { try { await ctx.bucket.delete(keys.slice(i, i + 100)); } catch { console.error("Could not remove archived file objects"); } }
     return json({ ok: true });

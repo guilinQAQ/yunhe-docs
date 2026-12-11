@@ -76,8 +76,10 @@ function SheetEditor({ id }: { id: string }) {
   const [meta, setMeta] = useState<SheetMeta | null>(null);
   const [cells, setCells] = useState<Record<string, SheetCell>>({});
   const [title, setTitle] = useState("");
-  const [activePageId, setActivePageId] = useState<string | null>(null);
-  const activePageRef = useRef<string | null>(null);
+  const [activePageId, setActivePageId] = useState<string | null>(() =>
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("page") : null,
+  );
+  const activePageRef = useRef<string | null>(activePageId);
   const realtimeRef = useRef<RealtimeConnection | null>(null);
   const loadRef = useRef<((silent: boolean, page?: string | null) => Promise<void>) | null>(null);
   const [pageBusy, setPageBusy] = useState(false);
@@ -100,14 +102,14 @@ function SheetEditor({ id }: { id: string }) {
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [resizing, setResizing] = useState(false);
   const [notice, setNotice] = useState("");
-  useEffect(() => {
-    try { setFreezeFirst(localStorage.getItem("yunhe:sheet-freeze:" + id) === "1"); } catch { /* 忽略本地存储不可用 */ }
-  }, [id, activePageId]);
+  const [freezeFirst, setFreezeFirst] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try { return localStorage.getItem("yunhe:sheet-freeze:" + id) === "1"; } catch { return false; }
+  });
 
   const gridRef = useRef<HTMLDivElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
-  const [freezeFirst, setFreezeFirst] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterText, setFilterText] = useState("");
   const [formulaDraft, setFormulaDraft] = useState<string | null>(null);
@@ -117,9 +119,14 @@ function SheetEditor({ id }: { id: string }) {
   const formulaInputRef = useRef<HTMLInputElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const clipboardRef = useRef("");
-  const [historyTick, setHistoryTick] = useState(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   const undoStack = useRef<{ cell: string; before: string; after: string }[]>([]);
   const redoStack = useRef<{ cell: string; before: string; after: string }[]>([]);
+  const syncHistoryFlags = useCallback(() => {
+    setCanUndo(undoStack.current.length > 0);
+    setCanRedo(redoStack.current.length > 0);
+  }, []);
   const aliveRef = useRef(true);
   const editingRef = useRef<EditState | null>(null);
   const inflightRef = useRef<Set<string>>(new Set());
@@ -159,7 +166,12 @@ function SheetEditor({ id }: { id: string }) {
       const data = await response.json().catch(() => ({})) as Snapshot & { error?: string };
       if (!response.ok) throw new Error(data.error || "表格加载失败，请稍后重试。");
       if (!aliveRef.current) return;
-      if (activePageRef.current && data.sheet.pageId !== activePageRef.current) return;
+      if (activePageRef.current && data.sheet.pageId !== activePageRef.current) {
+        const stillExists = data.sheet.pages.some((p) => p.id === activePageRef.current);
+        if (stillExists) return;
+        activePageRef.current = data.sheet.pageId;
+        setNotice("当前工作表已被其他成员删除，已自动切换到“" + data.sheet.pageName + "”。");
+      }
       setMeta(data.sheet);
       setActivePageId(data.sheet.pageId);
       setReady(true);
@@ -192,7 +204,7 @@ function SheetEditor({ id }: { id: string }) {
 
   useEffect(() => {
     if (ready) return;
-    void load(false);
+    queueMicrotask(() => void load(false));
   }, [load, ready, retryToken]);
 
   useEffect(() => {
@@ -207,12 +219,18 @@ function SheetEditor({ id }: { id: string }) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const shown = useMemo(() => {
+  const evaluated = useMemo(() => {
     const lookup = (cell: string) => cells[cell]?.value;
     const map: Record<string, string> = {};
-    for (const [cell, item] of Object.entries(cells)) map[cell] = formatCellDisplay(displayValue(cell, item.value, lookup), item.numberFormat);
+    for (const [cell, item] of Object.entries(cells)) map[cell] = displayValue(cell, item.value, lookup);
     return map;
   }, [cells]);
+
+  const shown = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const [cell, item] of Object.entries(cells)) map[cell] = formatCellDisplay(evaluated[cell] ?? item.value, item.numberFormat);
+    return map;
+  }, [cells, evaluated]);
 
   useEffect(() => {
     if (!ready || editing) return;
@@ -259,12 +277,12 @@ function SheetEditor({ id }: { id: string }) {
       const raw = (cells[cell]?.value ?? "").trim();
       if (!raw) continue;
       count += 1;
-      if (raw.startsWith("=")) continue;
-      const value = Number(raw.replace(/,/g, ""));
+      const evalText = (evaluated[cell] ?? raw).trim();
+      const value = Number(evalText.replace(/,/g, ""));
       if (Number.isFinite(value)) { numeric += 1; sum += value; }
     }
     return { count, numeric, sum, average: numeric ? sum / numeric : null };
-  }, [cells, selectedCells]);
+  }, [cells, evaluated, selectedCells]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
@@ -306,10 +324,6 @@ function SheetEditor({ id }: { id: string }) {
     }
     return null;
   }, [merges, selection]);
-
-  const historyState = historyTick;
-  const canUndo = historyState >= 0 && undoStack.current.length > 0;
-  const canRedo = historyState >= 0 && redoStack.current.length > 0;
 
   async function applyStyle(patch: Partial<Pick<SheetCell, "bold" | "italic" | "color" | "background" | "align" | "numberFormat" | "border">>) {
     if (!meta || !canEdit || !selectedCells.length) return;
@@ -361,7 +375,7 @@ function SheetEditor({ id }: { id: string }) {
     }
   }
 
-  const saveCell = useCallback(async (cell: string, value: string) => {
+  const saveCell = useCallback(async (cell: string, value: string, previousValue?: string) => {
     inflightRef.current.add(cell);
     pendingRef.current += 1;
     setSaveState("saving");
@@ -372,7 +386,20 @@ function SheetEditor({ id }: { id: string }) {
     try {
       const response = await fetch("/api/sheets/" + id + "/cells/" + cell + pageSuffix, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
       const data = await response.json().catch(() => ({})) as { cell?: string; value?: string; updatedAt?: string; error?: string };
-      if (!response.ok) throw new Error(data.error || "单元格保存失败，请重试。");
+      if (!response.ok) {
+        if (response.status === 400 && previousValue !== undefined && aliveRef.current) {
+          setCells((previous) => {
+            const base = previous[cell];
+            return base ? { ...previous, [cell]: { ...base, value: previousValue } } : previous;
+          });
+          const top = undoStack.current[undoStack.current.length - 1];
+          if (top && top.cell === cell && top.after === value && top.before === previousValue) {
+            undoStack.current.pop();
+            syncHistoryFlags();
+          }
+        }
+        throw new Error(data.error || "单元格保存失败，请重试。");
+      }
       if (!aliveRef.current) return;
       saveFailedRef.current = false;
       setCells((previous) => {
@@ -392,7 +419,7 @@ function SheetEditor({ id }: { id: string }) {
       pendingRef.current = Math.max(0, pendingRef.current - 1);
       if (aliveRef.current && pendingRef.current === 0) setSaveState((previous) => previous === "error" || saveFailedRef.current ? "error" : "saved");
     }
-  }, [id, pageSuffix]);
+  }, [id, pageSuffix, syncHistoryFlags]);
 
   function commitFormula(direction: Direction | null = null) {
     if (!canEdit) { setFormulaEditing(false); setFormulaDraft(null); return; }
@@ -402,8 +429,8 @@ function SheetEditor({ id }: { id: string }) {
       undoStack.current.push({ cell: activeCell, before, after: draft });
       if (undoStack.current.length > 80) undoStack.current.shift();
       redoStack.current = [];
-      setHistoryTick((value) => value + 1);
-      void saveCell(activeCell, draft);
+      syncHistoryFlags();
+      void saveCell(activeCell, draft, before);
     }
     setFormulaEditing(false);
     setFormulaDraft(null);
@@ -451,8 +478,8 @@ function SheetEditor({ id }: { id: string }) {
       undoStack.current.push({ cell, before, after: draft });
       if (undoStack.current.length > 80) undoStack.current.shift();
       redoStack.current = [];
-      setHistoryTick((value) => value + 1);
-      void saveCell(cell, draft);
+      syncHistoryFlags();
+      void saveCell(cell, draft, before);
     }
     if (move) moveSelection(col, row, move);
   }
@@ -466,7 +493,7 @@ function SheetEditor({ id }: { id: string }) {
     const item = undoStack.current.pop();
     if (!item) return;
     redoStack.current.push(item);
-    setHistoryTick((value) => value + 1);
+    syncHistoryFlags();
     void saveCell(item.cell, item.before);
   }
 
@@ -474,7 +501,7 @@ function SheetEditor({ id }: { id: string }) {
     const item = redoStack.current.pop();
     if (!item) return;
     undoStack.current.push(item);
-    setHistoryTick((value) => value + 1);
+    syncHistoryFlags();
     void saveCell(item.cell, item.after);
   }
 
@@ -772,7 +799,7 @@ function SheetEditor({ id }: { id: string }) {
     setPivotMode(false);
     undoStack.current = [];
     redoStack.current = [];
-    setHistoryTick((value) => value + 1);
+    syncHistoryFlags();
     activePageRef.current = pageId;
     setActivePageId(pageId);
     void load(false, pageId).finally(() => setPageBusy(false));
@@ -979,7 +1006,8 @@ function SheetEditor({ id }: { id: string }) {
           </thead>
           <tbody>
             {Array.from({ length: rows }, (_, row) => {
-              const filterValue = (cells[cellName(bounds.minCol, row)]?.value ?? "").toLowerCase();
+              const filterCell = cellName(bounds.minCol, row);
+              const filterValue = ((shown[filterCell] || evaluated[filterCell] || cells[filterCell]?.value) ?? "").toLowerCase();
               if (filterOpen && filterText.trim() && !filterValue.includes(filterText.trim().toLowerCase())) return null;
               return <tr key={row}>
               <th scope="row" className={row >= bounds.minRow && row <= bounds.maxRow ? "active" : ""}>{row + 1}</th>
@@ -989,10 +1017,11 @@ function SheetEditor({ id }: { id: string }) {
                 const merge = mergeView.starts.get(cell);
                 const style = cells[cell];
                 const raw = style?.value ?? "";
+                const evalVal = evaluated[cell] ?? raw;
                 const isEditing = editing?.cell === cell;
                 const isSelected = inSelection(col, row);
                 const isActive = selection.col === col && selection.row === row;
-                const condition = conditionalStyle(cell, raw);
+                const condition = conditionalStyle(cell, evalVal);
                 const inline = { fontWeight: condition?.bold ? 700 : style?.bold ? 700 : 400, fontStyle: style?.italic ? "italic" : "normal", color: condition?.color || style?.color || undefined, textAlign: (style?.align || "left") as "left" | "center" | "right" };
                 return <td key={cell} rowSpan={merge?.rowSpan} colSpan={merge?.colSpan} className={(isSelected ? "selected " : "") + (isActive ? "active " : "") + (raw.startsWith("=") ? "has-formula " : "") + (merge ? "merged" : "")} style={condition?.background || style?.background || style?.border ? { background: condition?.background || style?.background || undefined, border: style?.border ? "1px solid #7fa38f" : undefined } : undefined}>
                   {isEditing ? <input
@@ -1051,9 +1080,9 @@ function SheetEditor({ id }: { id: string }) {
       <span>Enter 下移 · Tab 右移 · 双击或直接输入编辑</span>
       <span>{meta.cols} × {meta.rows}</span>
     </footer>
-    {pivotMode && <SheetPivotPanel range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} values={shown} config={pivotConfig} canEdit={canEdit} onChange={savePivot} onClose={() => setPivotMode(false)} />}
-    {chartsMode && <SheetChartsPanel range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} charts={charts} values={shown} onClose={() => setChartsMode(false)} onSave={saveCharts} />}
-    {rulesMode && <SheetRulesPanel mode={rulesMode} range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} conditional={conditionalRules} validations={validationRules} onClose={() => setRulesMode(null)} onSave={saveRules} />}
+    {pivotMode && <SheetPivotPanel range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} values={evaluated} config={pivotConfig} canEdit={canEdit} onChange={savePivot} onClose={() => setPivotMode(false)} />}
+    {chartsMode && <SheetChartsPanel range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} charts={charts} values={evaluated} canEdit={canEdit} onClose={() => setChartsMode(false)} onSave={saveCharts} />}
+    {rulesMode && <SheetRulesPanel mode={rulesMode} range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} conditional={conditionalRules} validations={validationRules} canEdit={canEdit} onClose={() => setRulesMode(null)} onSave={saveRules} />}
     {notice && <div className="sheet-notice" role="status"><AlertCircle size={16} /><span>{notice}</span><button type="button" aria-label="关闭提示" onClick={() => setNotice("")}><X size={14} /></button></div>}
   </div>;
 }

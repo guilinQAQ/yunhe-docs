@@ -1,5 +1,4 @@
 "use client";
-/* eslint-disable @next/next/no-html-link-for-pages -- 本项目站内跳转沿用整页 <a> 方式（与登录页一致），next/link 在当前本地 vinext 环境会触发 React hook 错误 */
 import {ArrowLeft,Check,Cloud,Eye,EyeOff,Info,KeyRound,LoaderCircle,LogOut,MonitorSmartphone,ShieldCheck} from "lucide-react";
 import {useCallback,useEffect,useState,type FormEvent} from "react";
 
@@ -92,7 +91,7 @@ export default function AccountClient(){
     if(logoutBusy)return;
     setLogoutBusy(true);
     try{await fetch("/api/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"}});}catch{/* 即使请求失败也跳转，让页面回到真实会话状态 */}
-    window.location.href="/login";
+    window.location.assign("/login");
   }
 
   const initial=(user?.name||"云").trim().slice(0,1).toUpperCase()||"云";
@@ -204,6 +203,6 @@ export default function AccountClient(){
         </div>
       </div>}
     </main>
-    <footer className="login-foot">云合文档 · 本地协作版<span>·</span>有序 · 安全 · 协作</footer>
+    <footer className="login-foot">云合文档 · 在线协作版<span>·</span>有序 · 安全 · 协作</footer>
   </div>;
 }

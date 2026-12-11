@@ -1,7 +1,9 @@
+import { env } from "cloudflare:workers";
 import { api, body, context, getFile, HttpError, json, mutation, writable, type RouteParams } from "@/app/server/store";
 import { SHEET_MIME } from "@/app/server/sheets";
-import { ensurePages, pageFromQuery, pickPage } from "@/app/server/sheet-pages";
+import { ensurePages, pageFromQuery, requirePage } from "@/app/server/sheet-pages";
 import { parsePivot, pivotToJson } from "@/app/sheets/sheet-pivot";
+import { notifyRealtime } from "@/worker/realtime";
 
 export const dynamic = "force-dynamic";
 
@@ -19,9 +21,15 @@ export async function POST(request: Request, route: RouteParams) {
     const sheet = await ctx.db.prepare("SELECT cols, rows FROM sheets WHERE file_id = ?").bind(id).first<{ cols: number; rows: number }>();
     if (!sheet) throw new HttpError(404, "表格不存在。");
     const pages = await ensurePages(ctx.db, id, sheet.cols, sheet.rows);
-    const page = pickPage(pages, pageFromQuery(request));
-    await ctx.db.prepare("UPDATE sheet_pages SET pivot = ?, updated_at = ? WHERE id = ? AND file_id = ?")
-      .bind(pivotToJson(pivot), new Date().toISOString(), page.id, id).run();
-    return json({ pivot });
+    const page = requirePage(pages, pageFromQuery(request));
+    const now = new Date().toISOString();
+    await ctx.db.batch([
+      ctx.db.prepare("UPDATE sheet_pages SET pivot = ?, updated_at = ? WHERE id = ? AND file_id = ?")
+        .bind(pivotToJson(pivot), now, page.id, id),
+      ctx.db.prepare("UPDATE sheets SET updated_at = ? WHERE file_id = ?").bind(now, id),
+      ctx.db.prepare("UPDATE files SET updated_at = ?, version = version + 1 WHERE id = ? AND workspace_id = ?").bind(now, id, ctx.workspace.id),
+    ]);
+    await notifyRealtime(env.REALTIME, id);
+    return json({ pivot, pageId: page.id, updatedAt: now });
   });
 }

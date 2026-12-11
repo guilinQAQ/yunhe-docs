@@ -1,6 +1,6 @@
 import { api, body, context, getFile, HttpError, json, mutation, RouteParams, writable } from "@/app/server/store";
 import { DOCUMENT_MIME } from "@/app/server/documents";
-import { hashSharePassword, hashShareToken, randomShareToken, SHARE_TOKEN_PATTERN } from "@/app/server/share";
+import { hashSharePassword, hashShareToken, randomShareToken } from "@/app/server/share";
 
 export const dynamic = "force-dynamic";
 

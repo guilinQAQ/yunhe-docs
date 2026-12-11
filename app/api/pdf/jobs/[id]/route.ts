@@ -1,17 +1,15 @@
 import { api, HttpError, json, requireDb } from "@/app/server/store";
 import { processPdfJob, cleanupPdfJobs, type PdfJob } from "@/app/server/pdf-jobs";
-import { resolveSessionUser, SESSION_COOKIE } from "@/app/server/session";
-import { cookies } from "next/headers";
+import { getChatGPTUser } from "@/app/chatgpt-auth";
 
 type Params = { params: Promise<{ id: string }> };
 export const dynamic = "force-dynamic";
 
 async function currentUser() {
   const db = requireDb();
-  const token = (await cookies()).get(SESSION_COOKIE)?.value || "";
-  const user = await resolveSessionUser(db, token);
-  if (!user) throw new HttpError(401, "请先登录。");
-  return { db, user };
+  const identity = await getChatGPTUser();
+  if (!identity) throw new HttpError(401, "请先登录。");
+  return { db, user: { id: identity.userId } };
 }
 
 export async function GET(_request: Request, route: Params) {
@@ -27,14 +25,22 @@ export async function GET(_request: Request, route: Params) {
     if (job.status === "queued" && job.not_before <= new Date().toISOString()) {
       const now = new Date().toISOString();
       const until = new Date(Date.now() + 120_000).toISOString();
-      const lock = await db.prepare("INSERT INTO pdf_worker_lock (id, expires_at) VALUES ('global', ?) ON CONFLICT(id) DO UPDATE SET expires_at = excluded.expires_at WHERE pdf_worker_lock.expires_at < ?").bind(until, now).run();
+      const lock = await db
+        .prepare("INSERT INTO pdf_worker_lock (id, expires_at) VALUES ('global', ?) ON CONFLICT(id) DO UPDATE SET expires_at = excluded.expires_at WHERE pdf_worker_lock.expires_at < ?")
+        .bind(until, now)
+        .run();
       if ((lock.meta?.changes || 0) > 0) {
         const claim = await db.prepare("UPDATE pdf_jobs SET status = 'processing', updated_at = ? WHERE id = ? AND status = 'queued'").bind(now, id).run();
         if ((claim.meta?.changes || 0) > 0) {
           job = (await db.prepare("SELECT * FROM pdf_jobs WHERE id = ?").bind(id).first<PdfJob>())!;
-          try { await processPdfJob(db, job); }
-          finally { await db.prepare("DELETE FROM pdf_worker_lock WHERE id = 'global'").run(); }
+          try {
+            await processPdfJob(db, job);
+          } finally {
+            await db.prepare("DELETE FROM pdf_worker_lock WHERE id = 'global' AND expires_at = ?").bind(until).run();
+          }
           job = (await db.prepare("SELECT * FROM pdf_jobs WHERE id = ?").bind(id).first<PdfJob>())!;
+        } else {
+          await db.prepare("DELETE FROM pdf_worker_lock WHERE id = 'global' AND expires_at = ?").bind(until).run();
         }
       }
     }

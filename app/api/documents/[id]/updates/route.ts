@@ -1,5 +1,7 @@
+import { env } from "cloudflare:workers";
 import { api, HttpError, json, mutation, writable, type RouteParams } from "@/app/server/store";
 import { decodeUpdate, documentContext, updateBody } from "@/app/server/documents";
+import { notifyRealtime } from "@/worker/realtime";
 export const dynamic = "force-dynamic";
 export async function POST(request: Request, route: RouteParams) {
   return api(async () => {
@@ -14,6 +16,8 @@ export async function POST(request: Request, route: RouteParams) {
     const saved = await ctx.db.prepare("SELECT seq,payload FROM document_updates WHERE file_id = ? AND update_id = ?").bind(id,input.updateId).first<{seq:number;payload:string}>();
     if (!saved) throw new HttpError(403, "编辑权限已变化，请刷新后重试。");
     if (saved.payload !== update) throw new HttpError(409, "更新标识已被另一份内容使用。");
-    return json({ok:true, seq:saved.seq, duplicate:!result[0].meta.changes});
+    const duplicate = !result[0].meta.changes;
+    if (!duplicate) await notifyRealtime(env.REALTIME, id);
+    return json({ok:true, seq:saved.seq, duplicate});
   });
 }

@@ -70,21 +70,45 @@ function TypeIcon({ mode }: { mode: PreviewMode }) {
 }
 
 export default function FilePreview({ file, onClose }: { file: PreviewTarget | null; onClose: () => void }) {
-  const [status, setStatus] = useState<"loading" | "ready" | "error" | "unsupported">("loading");
+  const [attempt, setAttempt] = useState(0);
+  if (!file) return null;
+  return (
+    <FilePreviewModal
+      key={file.id + ":" + attempt}
+      file={file}
+      onClose={onClose}
+      onRetry={() => setAttempt((value) => value + 1)}
+    />
+  );
+}
+
+function FilePreviewModal({
+  file,
+  onClose,
+  onRetry,
+}: {
+  file: PreviewTarget;
+  onClose: () => void;
+  onRetry: () => void;
+}) {
+  const mode: PreviewMode = previewModeFor(file);
+  const [status, setStatus] = useState<"loading" | "ready" | "error" | "unsupported">(() =>
+    mode === "unsupported" ? "unsupported" : "loading",
+  );
   const [message, setMessage] = useState("");
   const [text, setText] = useState("");
   const [objectUrl, setObjectUrl] = useState("");
   const [truncated, setTruncated] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   const closeRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  const mode: PreviewMode = file ? previewModeFor(file) : "unsupported";
-  const downloadHref = file ? "/api/files/" + file.id : "";
 
   useEffect(() => {
-    if (!file) return;
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const downloadHref = "/api/files/" + file.id;
+
+  useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -102,36 +126,28 @@ export default function FilePreview({ file, onClose }: { file: PreviewTarget | n
       document.body.style.overflow = previousOverflow;
       previous?.focus?.();
     };
-  }, [file]);
+  }, []);
 
   useEffect(() => {
-    if (!file) return;
-    const current = file;
-    const currentMode = previewModeFor(current);
-    setStatus(currentMode === "unsupported" ? "unsupported" : "loading");
-    setMessage("");
-    setText("");
-    setTruncated(false);
-    setObjectUrl("");
-    if (currentMode === "unsupported") return;
-
+    if (mode === "unsupported") return;
     let cancelled = false;
     let createdUrl = "";
     const controller = new AbortController();
+
     void (async () => {
       try {
-        const response = await fetch("/api/files/" + current.id, { cache: "no-store", signal: controller.signal });
+        const response = await fetch("/api/files/" + file.id, { cache: "no-store", signal: controller.signal });
         if (!response.ok) {
           let reason = "文件加载失败，请稍后重试。";
           if (response.status === 401) reason = "登录状态已失效，请刷新页面后重试。";
           else {
-            const body = await response.json().catch(() => null) as { error?: string } | null;
+            const body = (await response.json().catch(() => null)) as { error?: string } | null;
             if (body?.error) reason = body.error;
           }
           throw new Error(reason);
         }
         const blob = await response.blob();
-        if (currentMode === "text") {
+        if (mode === "text") {
           const shown = blob.size > TEXT_PREVIEW_LIMIT ? blob.slice(0, TEXT_PREVIEW_LIMIT) : blob;
           const content = await shown.text();
           if (cancelled) return;
@@ -140,8 +156,8 @@ export default function FilePreview({ file, onClose }: { file: PreviewTarget | n
           setStatus("ready");
           return;
         }
-        const fallbackType = currentMode === "pdf" ? "application/pdf" : "image/png";
-        const type = current.mime?.startsWith("image/") ? current.mime : currentMode === "pdf" ? "application/pdf" : blob.type || fallbackType;
+        const fallbackType = mode === "pdf" ? "application/pdf" : "image/png";
+        const type = file.mime?.startsWith("image/") ? file.mime : mode === "pdf" ? "application/pdf" : blob.type || fallbackType;
         const typed = blob.type === type ? blob : new Blob([blob], { type });
         createdUrl = URL.createObjectURL(typed);
         if (cancelled) {
@@ -163,9 +179,7 @@ export default function FilePreview({ file, onClose }: { file: PreviewTarget | n
       controller.abort();
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [file, attempt]);
-
-  if (!file) return null;
+  }, [file.id, file.mime, mode]);
 
   return (
     <div className="file-preview-layer" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -200,7 +214,7 @@ export default function FilePreview({ file, onClose }: { file: PreviewTarget | n
               <strong>预览加载失败</strong>
               <span>{message}</span>
               <div className="file-preview-state-actions">
-                <button type="button" className="button secondary" onClick={() => setAttempt((value) => value + 1)}>重试</button>
+                <button type="button" className="button secondary" onClick={onRetry}>重试</button>
                 <a className="button primary" href={downloadHref} download={file.name}><ArrowDownToLine size={15} />下载文件</a>
               </div>
             </div>
@@ -218,6 +232,7 @@ export default function FilePreview({ file, onClose }: { file: PreviewTarget | n
           )}
 
           {status === "ready" && mode === "image" && (
+            // eslint-disable-next-line @next/next/no-img-element -- Blob URL 本地鉴权预览，无法走 next/image 远程优化器
             <img className="file-preview-image" src={objectUrl} alt={file.name} onError={() => { setMessage("图片内容无法显示，请下载后查看。"); setStatus("error"); }} />
           )}
 

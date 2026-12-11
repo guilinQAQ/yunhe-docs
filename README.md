@@ -64,16 +64,11 @@ Word 导入依赖 `mammoth`，在浏览器里解析 .docx，文件不上传到�
 ```sh
 npm ci
 npm run build
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_heavy_sebastian_shaw.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_boring_mentallo.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_shallow_the_hunter.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0003_plain_slapstick.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0004_same_chronomancer.sql
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0005_broad_micromacro.sql
+npm run db:migrate:local
 node scripts/run-framework.mjs dev --hostname 127.0.0.1
 ```
 
-仅首次初始化空数据库时执行初始迁移；后续依次执行新的迁移。开发服务默认位于 http://127.0.0.1:5173 ，登录页为 `/login`（本地邮箱 + 密码账号）；旧的 `/signin-with-chatgpt` 仅保留给本机开发模拟身份，局域网访问请使用 `/login`。
+`npm run db:migrate:local`（即 `node scripts/migrate-local.mjs`）会自动按顺序执行 `drizzle/0000_*.sql` 至 `drizzle/0022_sheet_pivot.sql` 全部迁移（支持 `YUNHE_MIGRATION_START=0018` 断点续跑）。仅首次初始化空数据库时执行完整迁移；已有数据库不要重复执行初始迁移。开发服务默认位于 http://127.0.0.1:5173 ，登录页为 `/login`（本地邮箱 + 密码账号）；旧的 `/signin-with-chatgpt` 仅保留给本机开发模拟身份，局域网访问请使用 `/login`。
 
 Windows 上若 npm 的命令包装器找不到 npm-cli.js，可直接用 Node 执行所安装 npm 的 `bin/npm-cli.js`。构建也可直接执行 `node scripts/run-framework.mjs build`。
 

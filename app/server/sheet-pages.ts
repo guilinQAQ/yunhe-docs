@@ -1,5 +1,5 @@
 import { HttpError } from "./store";
-import { SHEET_DEFAULT_COLS, SHEET_DEFAULT_ROWS, SHEET_MAX_COLS, SHEET_MAX_ROWS, SHEET_MIN_COLS, SHEET_MIN_ROWS } from "./sheets";
+import { cellPosition, SHEET_DEFAULT_COLS, SHEET_DEFAULT_ROWS, SHEET_MAX_COLS, SHEET_MAX_ROWS, SHEET_MIN_COLS, SHEET_MIN_ROWS } from "./sheets";
 
 export type SheetPage = { id: string; name: string; cols: number; rows: number };
 export type SheetPageRow = { id: string; name: string; cols: number; rows: number; position: number };
@@ -37,6 +37,13 @@ export function pickPage(pages: SheetPage[], requested?: string | null): SheetPa
   return pages.find((page) => page.id === requested) || pages[0];
 }
 
+export function requirePage(pages: SheetPage[], requested?: string | null): SheetPage {
+  if (!requested) return pages[0];
+  const found = pages.find((page) => page.id === requested);
+  if (!found) throw new HttpError(404, "当前工作表已被删除，请切换到其他工作表。");
+  return found;
+}
+
 export function pageFromQuery(request: Request): string | null {
   const value = new URL(request.url).searchParams.get("page");
   return value && value.length <= 80 ? value : null;
@@ -66,4 +73,47 @@ export function mergeFilter(fileId: string, pageId: string): { where: string; ar
   return legacyPage(fileId, pageId)
     ? { where: "start_cell NOT LIKE '%!%'", args: [] }
     : { where: "start_cell LIKE ?", args: [pageId + "!%"] };
+}
+
+export function outOfBoundsMergeKeys(
+  merges: { start_cell: string; end_cell: string }[],
+  fileId: string,
+  pageId: string,
+  cols: number,
+  rows: number,
+): string[] {
+  const keys: string[] = [];
+  for (const row of merges) {
+    const startRef = stripPageCell(fileId, pageId, row.start_cell);
+    const endRef = stripPageCell(fileId, pageId, row.end_cell);
+    if (startRef === null || endRef === null) continue;
+    try {
+      const a = cellPosition(startRef);
+      const b = cellPosition(endRef);
+      if (Math.max(a.col, b.col) > cols || Math.max(a.row, b.row) > rows) {
+        keys.push(row.start_cell);
+      }
+    } catch {
+      keys.push(row.start_cell);
+    }
+  }
+  return keys;
+}
+
+export async function pruneOutOfBoundsMergesStatements(
+  db: D1Database,
+  fileId: string,
+  pageId: string,
+  cols: number,
+  rows: number,
+): Promise<D1PreparedStatement[]> {
+  const filter = mergeFilter(fileId, pageId);
+  const existing = await db
+    .prepare("SELECT start_cell, end_cell FROM sheet_merges WHERE file_id = ? AND " + filter.where)
+    .bind(fileId, ...filter.args)
+    .all<{ start_cell: string; end_cell: string }>();
+  const stale = outOfBoundsMergeKeys(existing.results, fileId, pageId, cols, rows);
+  return stale.map((startKey) =>
+    db.prepare("DELETE FROM sheet_merges WHERE file_id = ? AND start_cell = ?").bind(fileId, startKey),
+  );
 }
