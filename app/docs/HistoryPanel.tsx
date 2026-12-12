@@ -3,6 +3,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import type {Editor} from "@tiptap/react";
 import {ArrowLeftRight,Check,Clock,GitCompareArrows,History,LoaderCircle,Pencil,RotateCcw,Save,X} from "lucide-react";
 import {apiRequest} from "./document-sync";
+import {useDialogTrap} from "../useDialogTrap";
 import {formatVersionTime,parseVersionContent,VERSION_KEEP,versionLabel,versionText,type VersionDetail,type VersionSummary} from "./version-utils";
 import "./history.css";
 
@@ -256,21 +257,7 @@ export default function HistoryPanel({id,editor,canEdit,onClose,onNotice}:{id:st
     return()=>{cancelled=true;};
   },[compareOpen,leftKey,rightKey,loadText]);
 
-  useEffect(()=>{
-    const previous=document.activeElement as HTMLElement|null;
-    panel.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const key=(event:KeyboardEvent)=>{
-      if(event.key==="Escape"){event.preventDefault();onClose();}
-      if(event.key==="Tab"){
-        const buttons=panel.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
-        if(!buttons?.length)return;
-        if(event.shiftKey&&document.activeElement===buttons[0]){event.preventDefault();buttons[buttons.length-1].focus();}
-        else if(!event.shiftKey&&document.activeElement===buttons[buttons.length-1]){event.preventDefault();buttons[0].focus();}
-      }
-    };
-    window.addEventListener("keydown",key);
-    return()=>{window.removeEventListener("keydown",key);previous?.focus();};
-  },[onClose]);
+  useDialogTrap(panel, onClose);
 
   function optionText(version:HistoryVersion) {
     return version.label || "没有名称 · " + formatVersionTime(version.createdAt);
@@ -357,9 +344,9 @@ export default function HistoryPanel({id,editor,canEdit,onClose,onNotice}:{id:st
       <header>
         <div className="history-heading"><History size={19}/><span><h2>历史版本</h2><small>{compareOpen?"选择任意两个版本并排查看差异，绿色为新增、红色为删除。":"保存后的正文快照可以随时恢复，最多保留 "+VERSION_KEEP+" 个版本"}</small></span></div>
         <div className="history-actions">
-          <button className={"history-compare-toggle"+(compareOpen?" active":"")} disabled={!versions.length} title={versions.length?"对比两个版本":"至少保存一个历史版本后才能对比"} onClick={toggleCompare}>{compareOpen?<X size={15}/>:<GitCompareArrows size={15}/>}<span>{compareOpen?"退出对比":"对比版本"}</span></button>
-          {canEdit&&<button className="history-save" disabled={!editor||saving} onClick={()=>void saveCurrent()}>{saving?<LoaderCircle size={15} className="spin"/>:<Save size={15}/>}<span>{saving?"正在保存…":"保存当前版本"}</span></button>}
-          <button className="history-close" aria-label="关闭历史版本" onClick={onClose}><X size={20}/></button>
+          <button type="button" className={"history-compare-toggle"+(compareOpen?" active":"")} aria-label={compareOpen?"退出对比":"对比版本"} disabled={!versions.length} title={versions.length?"对比两个版本":"至少保存一个历史版本后才能对比"} onClick={toggleCompare}>{compareOpen?<X size={15}/>:<GitCompareArrows size={15}/>}<span>{compareOpen?"退出对比":"对比版本"}</span></button>
+          {canEdit&&<button type="button" className="history-save" aria-label={saving?"正在保存当前版本":"保存当前版本"} disabled={!editor||saving} onClick={()=>void saveCurrent()}>{saving?<LoaderCircle size={15} className="spin"/>:<Save size={15}/>}<span>{saving?"正在保存…":"保存当前版本"}</span></button>}
+          <button type="button" className="history-close" aria-label="关闭历史版本" onClick={onClose}><X size={20}/></button>
         </div>
       </header>
       {error&&<div className="history-error" role="alert">{error}<button onClick={()=>void loadList()}>重新加载</button></div>}
@@ -367,13 +354,14 @@ export default function HistoryPanel({id,editor,canEdit,onClose,onNotice}:{id:st
         <div className="history-list" role="list" aria-label="版本列表">
           {loading?<div className="history-empty"><LoaderCircle size={22} className="spin"/><p>正在读取历史版本…</p></div>
             :versions.length?versions.map(version=><div key={version.id} role="listitem" className={"history-item-wrap"+(renamingId===version.id?" renaming":"")}>
-              <div role="button" tabIndex={0} data-version-id={version.id} className={"history-item "+(selected?.id===version.id?"selected":"")} onClick={()=>void open(version)} onKeyDown={event=>{if(event.target!==event.currentTarget)return;if(event.key==="Enter"||event.key===" "){event.preventDefault();void open(version);}}}>
-                <span className="history-item-top"><Clock size={12}/><time>{formatVersionTime(version.createdAt)}</time><em className={"history-kind "+version.kind}>{versionLabel(version.kind)}</em>
-                  {canEdit&&<button type="button" className="history-rename" aria-label="重命名版本" title="重命名版本" onClick={event=>{event.stopPropagation();startRename(version);}}><Pencil size={12}/></button>}
-                </span>
-                {version.label?<span className="history-item-name">{version.label}</span>:null}
-                <span className="history-item-preview">{version.preview}</span>
-                <span className="history-item-meta">{version.authorName} · {version.chars} 字</span>
+              <div className="history-item-row">
+                <button type="button" data-version-id={version.id} className={"history-item "+(selected?.id===version.id?"selected":"")} onClick={()=>void open(version)}>
+                  <span className="history-item-top"><Clock size={12}/><time>{formatVersionTime(version.createdAt)}</time><em className={"history-kind "+version.kind}>{versionLabel(version.kind)}</em></span>
+                  {version.label?<span className="history-item-name">{version.label}</span>:null}
+                  <span className="history-item-preview">{version.preview}</span>
+                  <span className="history-item-meta">{version.authorName} · {version.chars} 字</span>
+                </button>
+                {canEdit&&<button type="button" className="history-rename" aria-label={"重命名版本 " + (version.label || formatVersionTime(version.createdAt))} title="重命名版本" onClick={()=>startRename(version)}><Pencil size={12}/></button>}
               </div>
               {renamingId===version.id?<form className="history-rename-form" onClick={event=>event.stopPropagation()} onSubmit={event=>{event.preventDefault();void saveLabel(version.id);}}>
                 <input className="history-rename-input" aria-label="版本名称" maxLength={80} autoFocus value={renameText} placeholder="版本名称（留空显示时间）" onChange={event=>setRenameText(event.target.value)} onKeyDown={event=>{event.stopPropagation();if(event.key==="Escape"){event.preventDefault();setRenamingId(null);}}}/>

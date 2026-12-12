@@ -6,20 +6,46 @@ on:
   pull_request:
 
 jobs:
-  build:
+  build-and-verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: ".nvmrc"
           cache: npm
       - run: npm ci
+      - name: Production dependency audit
+        run: npm audit --omit=dev --audit-level=high
       - name: TypeScript
-        run: node node_modules/typescript/bin/tsc --noEmit
+        run: node node_modules/typescript/bin/tsc --noEmit --incremental false
       - name: ESLint
         run: npm run lint
       - name: Offline unit tests
         run: npm test
       - name: Production build
         run: node scripts/run-framework.mjs build
+      - name: Local D1 idempotent migrations
+        run: |
+          npm run db:migrate:local -- --persist-to .wrangler/ci-state
+          npm run db:migrate:local -- --persist-to .wrangler/ci-state
+      - name: Local Worker API integration tests
+        run: |
+          node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev \
+            --config dist/server/wrangler.json --local --persist-to .wrangler/ci-state \
+            --ip 127.0.0.1 --port 8787 --inspector-port 0 > /tmp/wrangler-ci.log 2>&1 &
+          WORKER_PID=$!
+          trap "kill $WORKER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8787/login >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          node tests/auth-api.mjs http://127.0.0.1:8787
+          node tests/api-smoke.mjs http://127.0.0.1:8787
+          node tests/document-collaboration.mjs http://127.0.0.1:8787
+          node tests/file-permissions-api.mjs http://127.0.0.1:8787
+          node tests/share-password-api.mjs http://127.0.0.1:8787
+          node tests/search-templates-api.mjs http://127.0.0.1:8787
+          node tests/sheets-extended-api.mjs http://127.0.0.1:8787

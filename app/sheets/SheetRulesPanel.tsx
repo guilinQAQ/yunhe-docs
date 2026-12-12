@@ -1,7 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { CONDITIONAL_OPERATORS, VALIDATION_TYPES, type ConditionalOperator, type ConditionalRule, type ValidationRule, type ValidationType } from "./sheet-rules";
+import { useDialogTrap } from "../useDialogTrap";
 import "./sheet-rules.css";
 
 type Props = {
@@ -15,6 +16,8 @@ type Props = {
 };
 
 export default function SheetRulesPanel({ mode, range, conditional, validations, canEdit = true, onClose, onSave }: Props) {
+  const panelRef = useRef<HTMLElement>(null);
+  useDialogTrap(panelRef, onClose);
   const [operator, setOperator] = useState<ConditionalOperator>("gt");
   const [value1, setValue1] = useState("");
   const [value2, setValue2] = useState("");
@@ -84,7 +87,7 @@ export default function SheetRulesPanel({ mode, range, conditional, validations,
   }
 
   return <div className="sheet-rules-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="sheet-rules-panel" role="dialog" aria-modal="true" aria-label={mode === "conditional" ? "条件格式" : "数据验证"}>
+    <section ref={panelRef} className="sheet-rules-panel" role="dialog" aria-modal="true" aria-label={mode === "conditional" ? "条件格式" : "数据验证"}>
       <header><div><h2>{mode === "conditional" ? "条件格式" : "数据验证"}</h2><p>应用范围 <b>{range}</b>，可继续调整选区后重新打开。</p></div><button type="button" onClick={onClose} aria-label="关闭"><X size={18}/></button></header>
       <div className="sheet-rules-list">
         {ruleList.length ? ruleList.map((rule) => <div className="sheet-rules-item" key={rule.id}>

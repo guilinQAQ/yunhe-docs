@@ -3,6 +3,7 @@ import { api, body, context, getFile, HttpError, json, mutation, writable } from
 import { assertCellInsideSheet, SHEET_MIME, validCell, validStyle, type SheetRow } from "@/app/server/sheets";
 import { ensurePages, pageCellKey, pageFromQuery, requirePage } from "@/app/server/sheet-pages";
 import { notifyRealtime } from "@/worker/realtime";
+import { chunkArray } from "@/app/server/sql-chunks";
 
 type Params = { params: Promise<{ id: string }> };
 export const dynamic = "force-dynamic";
@@ -29,10 +30,19 @@ export async function POST(request: Request, route: Params) {
       assertCellInsideSheet(cell, page.cols, page.rows);
       return { cell, key: pageCellKey(id, page.id, cell), style: validStyle(item) };
     });
-    const existing = await ctx.db.prepare(
-      "SELECT cell, bold, italic, color, background, align, number_format AS numberFormat, border FROM sheet_cells WHERE file_id = ? AND cell IN (" + rows.map(() => "?").join(",") + ")"
-    ).bind(id, ...rows.map((row) => row.key)).all<{ cell: string; bold: number; italic: number; color: string | null; background: string | null; align: string; numberFormat: string; border: number }>();
-    const current = new Map(existing.results.map((row) => [row.cell, row]));
+    type ExistingStyleRow = { cell: string; bold: number; italic: number; color: string | null; background: string | null; align: string; numberFormat: string; border: number };
+    const current = new Map<string, ExistingStyleRow>();
+    for (const batch of chunkArray(rows.map((row) => row.key), 50)) {
+      const existing = await ctx.db
+        .prepare(
+          "SELECT cell, bold, italic, color, background, align, number_format AS numberFormat, border FROM sheet_cells WHERE file_id = ? AND cell IN (" +
+            batch.map(() => "?").join(",") +
+            ")",
+        )
+        .bind(id, ...batch)
+        .all<ExistingStyleRow>();
+      for (const row of existing.results) current.set(row.cell, row);
+    }
     const statements = rows.map(({ key, style }) => {
       const base = current.get(key);
       const bold = style.bold ?? Boolean(base?.bold);

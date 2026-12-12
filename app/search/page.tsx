@@ -11,36 +11,62 @@ function initialSearchQuery(): string {
 }
 
 export default function SearchPage() {
-  const [query] = useState(initialSearchQuery);
+  const [query, setQuery] = useState(initialSearchQuery);
   const [input, setInput] = useState(initialSearchQuery);
   const [results, setResults] = useState<Result[]>([]);
   const [loading, setLoading] = useState(() => Boolean(initialSearchQuery().trim()));
   const [error, setError] = useState("");
+  const [unauth, setUnauth] = useState(false);
+  const [retrySeed, setRetrySeed] = useState(0);
 
   useEffect(() => {
-    if (!query.trim()) return;
+    const trimmed = query.trim();
+    if (!trimmed) return;
     let active = true;
-    fetch("/api/search?q=" + encodeURIComponent(query))
+    const controller = new AbortController();
+    fetch("/api/search?q=" + encodeURIComponent(trimmed), { signal: controller.signal, cache: "no-store" })
       .then(async (response) => {
+        if (response.status === 401) {
+          if (active) setUnauth(true);
+          throw new Error("请先登录后再使用全文搜索。");
+        }
         const data = (await response.json().catch(() => ({}))) as { results?: Result[]; error?: string };
         if (!response.ok) throw new Error(data.error || "搜索失败");
-        if (active) setResults(data.results || []);
+        if (active) {
+          setResults(data.results || []);
+          setError("");
+          setUnauth(false);
+        }
       })
       .catch((cause) => {
-        if (active) setError(cause instanceof Error ? cause.message : "搜索失败");
+        if (!active || (cause instanceof DOMException && cause.name === "AbortError")) return;
+        setError(cause instanceof Error ? cause.message : "搜索失败");
       })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [query]);
+  }, [query, retrySeed]);
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
     const value = input.trim();
-    if (value) window.location.assign("/search?q=" + encodeURIComponent(value));
+    setError("");
+    setUnauth(false);
+    if (!value) {
+      setResults([]);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    setQuery(value);
+    if (typeof window !== "undefined") {
+      const nextUrl = value ? "/search?q=" + encodeURIComponent(value) : "/search";
+      window.history.replaceState(null, "", nextUrl);
+    }
   }
 
   return (
@@ -73,7 +99,18 @@ export default function SearchPage() {
             正在搜索…
           </div>
         ) : error ? (
-          <div className="search-empty error">{error}</div>
+          <div className="search-empty error" role="alert">
+            <span>{error}</span>
+            {unauth ? (
+              <a href={"/login?return_to=" + encodeURIComponent("/search" + (query ? "?q=" + encodeURIComponent(query) : ""))} style={{ marginLeft: 10, textDecoration: "underline", fontWeight: 600 }}>
+                前往登录
+              </a>
+            ) : (
+              <button type="button" onClick={() => { setError(""); setLoading(true); setRetrySeed((v) => v + 1); }} style={{ marginLeft: 10, textDecoration: "underline" }}>
+                重试
+              </button>
+            )}
+          </div>
         ) : !query ? (
           <div className="search-empty">输入关键词，搜索文档正文和表格单元格。</div>
         ) : results.length === 0 ? (

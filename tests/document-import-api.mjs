@@ -2,23 +2,25 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
+import { registerCookieUser } from "./_api-auth.mjs";
 
-// Word 导入接口：针对本地生产 Worker 执行，使用模拟的 Sites 身份头。
+// Word 导入接口：针对本地生产 Worker 执行，使用真实注册会话 Cookie。
 // 用法：node tests/document-import-api.mjs http://127.0.0.1:<worker-port>
 const address = new URL(process.argv[2] || process.env.DOCS_TEST_BASE_URL || "http://127.0.0.1:8787");
 assert.equal(address.protocol, "http:", "Use a local HTTP Worker");
 assert.ok(["127.0.0.1", "localhost"].includes(address.hostname), "Run only against a local Worker");
 const base = address.origin;
 const run = "import_qa_" + Date.now() + "_" + randomUUID().slice(0, 8);
-const person = name => ({ id: run + "_" + name, email: run + "_" + name + "@example.test" });
-const alice = person("alice"), viewer = person("viewer"), outsider = person("outsider");
+const alice = await registerCookieUser(base, { name: "Alice", email: run + "_alice@example.test" });
+const viewer = await registerCookieUser(base, { name: "Viewer", email: run + "_viewer@example.test" });
+const outsider = await registerCookieUser(base, { name: "Outsider", email: run + "_outsider@example.test" });
 let checks = 0;
 const pass = name => console.log("PASS " + (++checks) + ": " + name);
 
 async function sendOnce(user, path, { method = "GET", data, origin = base, expected = 200 } = {}) {
   const h = new Headers();
   h.set("connection", "close");
-  if (user) { h.set("oai-authenticated-user-id", user.id); h.set("oai-authenticated-user-email", user.email); }
+  if (user) { h.set("cookie", user.cookie); }
   if (method !== "GET" && origin) h.set("origin", origin);
   if (data !== undefined) h.set("content-type", "application/json");
   const payload = data !== undefined ? Buffer.from(JSON.stringify(data)) : undefined;
@@ -112,7 +114,7 @@ pass("其他空间无法读取导入的文档");
 await request(alice, "/api/documents/import", { method: "POST", data: { name: "来源不明", content: goodContent }, origin: null, expected: 403 });
 await request(alice, "/api/documents/import", { method: "POST", data: { name: "", content: goodContent }, expected: 400 });
 await request(alice, "/api/documents/import", { method: "POST", data: { name: "无效文档", content: { type: "paragraph" } }, expected: 400 });
-await request(alice, "/api/documents/import", { method: "POST", data: { name: "表格文档", content: { type: "doc", content: [{ type: "table", content: [] }] } }, expected: 400 });
+await request(alice, "/api/documents/import", { method: "POST", data: { name: "不支持节点", content: { type: "doc", content: [{ type: "iframe", content: [] }] } }, expected: 400 });
 pass("缺失来源、空名称与不支持的节点都会被拒绝");
 
 const huge = { type: "doc", content: Array.from({ length: 4000 }, () => ({ type: "paragraph", content: [{ type: "text", text: "很长的段落内容".repeat(4) }] })) };

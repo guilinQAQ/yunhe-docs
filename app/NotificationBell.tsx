@@ -27,28 +27,39 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Notice[]>([]);
   const [unread, setUnread] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [marking, setMarking] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async () => {
+    setLoading(true);
+    setError("");
     try {
       const data = await fetchNotifications();
-      if (!data) return;
+      if (!data) {
+        setError("通知加载失败，请稍后重试。");
+        return;
+      }
       setItems(data.notifications);
       setUnread(data.unreadCount);
     } catch {
-      // 网络抖动时保留上一次数据
+      setError("网络连接失败，请稍后重试。");
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     let active = true;
     const poll = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       fetchNotifications()
         .then((data) => {
           if (!active || !data) return;
           setItems(data.notifications);
           setUnread(data.unreadCount);
+          setError("");
         })
         .catch(() => undefined);
     };
@@ -80,16 +91,21 @@ export default function NotificationBell() {
 
   async function markAll() {
     setMarking(true);
+    setError("");
     try {
-      await fetch("/api/notifications/read", {
+      const response = await fetch("/api/notifications/read", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ all: true }),
       });
+      if (!response.ok) {
+        setError("标记已读失败，请重试。");
+        return;
+      }
       setUnread(0);
       setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() })));
     } catch {
-      // 保留未读状态，下次轮询重试
+      setError("标记已读失败，请检查网络连接。");
     } finally {
       setMarking(false);
     }
@@ -140,7 +156,18 @@ export default function NotificationBell() {
               </button>
             )}
           </header>
-          {items.length ? (
+          {error ? (
+            <div className="notification-empty" role="alert">
+              <p>{error}</p>
+              <button type="button" onClick={() => void refresh()}>
+                重试
+              </button>
+            </div>
+          ) : loading && !items.length ? (
+            <div className="notification-empty" role="status">
+              <p>正在加载通知…</p>
+            </div>
+          ) : items.length ? (
             <ul>
               {items.map((item) => (
                 <li key={item.id}>

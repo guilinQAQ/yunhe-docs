@@ -1,6 +1,17 @@
 import { activity, api, body, checkParent, context, HttpError, json, mutation, parentValue, uniqueName, validName, writable } from "@/app/server/store";
 export const dynamic = "force-dynamic";
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
+const MAX_WORKSPACE_STORAGE_BYTES = 200 * 1024 * 1024;
+const SAFE_MIME = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,62}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,62}$/i;
+
+function sanitizeUploadMime(raw: string | null | undefined): string {
+  const normalized = (raw || "").split(";")[0].trim().toLowerCase().slice(0, 127);
+  if (!normalized || normalized.startsWith("application/vnd.yunhe.") || !SAFE_MIME.test(normalized)) {
+    return "application/octet-stream";
+  }
+  return normalized;
+}
+
 export async function POST(request: Request) {
   return api(async () => {
     mutation(request);
@@ -32,12 +43,22 @@ export async function POST(request: Request) {
     }
     await checkParent(ctx, parentId);
     await uniqueName(ctx, name, parentId);
+    if (file) {
+      const usage = await ctx.db
+        .prepare("SELECT coalesce(sum(size), 0) AS total FROM files WHERE workspace_id = ?")
+        .bind(ctx.workspace.id)
+        .first<{ total: number }>();
+      if (Number(usage?.total || 0) + file.size > MAX_WORKSPACE_STORAGE_BYTES) {
+        throw new HttpError(413, "当前协作空间存储容量已达上限（200 MB），请先清理回收站或旧文件。");
+      }
+    }
     const id = crypto.randomUUID();
     const key = file ? `${ctx.workspace.id}/${id}` : null;
+    const safeMime = file ? sanitizeUploadMime(file.type) : "";
     const now = new Date().toISOString();
-    if (file && key) await ctx.bucket.put(key, file.stream(), { httpMetadata: { contentType: file.type || "application/octet-stream" } });
+    if (file && key) await ctx.bucket.put(key, file.stream(), { httpMetadata: { contentType: safeMime } });
     try { await ctx.db.batch([
-      ctx.db.prepare("INSERT INTO files (id, workspace_id, parent_id, name, kind, mime, size, object_key, owner_id, trashed, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)").bind(id, ctx.workspace.id, parentId, name, file ? "file" : "folder", file?.type || "", file?.size || 0, key, ctx.user.id, now, now),
+      ctx.db.prepare("INSERT INTO files (id, workspace_id, parent_id, name, kind, mime, size, object_key, owner_id, trashed, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)").bind(id, ctx.workspace.id, parentId, name, file ? "file" : "folder", safeMime, file?.size || 0, key, ctx.user.id, now, now),
       activity(ctx, file ? "上传了文件" : "创建了文件夹", name),
     ]); } catch (error) { if (key) await ctx.bucket.delete(key).catch(() => undefined); throw error; }
     return json({ id, name }, 201);

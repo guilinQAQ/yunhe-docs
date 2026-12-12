@@ -6,10 +6,25 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!));
 }
 
-function safeHref(value: unknown): string | null {
+const ALLOWED_TEXT_ALIGN = new Set(["left", "center", "right", "justify"]);
+const MAX_RENDER_DEPTH = 64;
+
+function safeTextAlign(value: unknown): string | null {
   if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  return ALLOWED_TEXT_ALIGN.has(normalized) ? normalized : null;
+}
+
+function safeHref(value: unknown): string | null {
+  const raw =
+    typeof value === "string"
+      ? value
+      : value && typeof value === "object" && "href" in value && typeof (value as { href?: unknown }).href === "string"
+        ? (value as { href: string }).href
+        : null;
+  if (!raw) return null;
   try {
-    const url = new URL(value);
+    const url = new URL(raw);
     return ["https:", "http:", "mailto:"].includes(url.protocol) ? url.href : null;
   } catch {
     return null;
@@ -44,40 +59,46 @@ function inline(node: Y.XmlText): string {
   return result;
 }
 
-function collectImageSources(node: Y.XmlElement | Y.XmlText | Y.XmlHook, out: Set<string>): void {
-  if (!(node instanceof Y.XmlElement)) return;
+function collectImageSources(node: Y.XmlElement | Y.XmlText | Y.XmlHook, out: Set<string>, depth = 0): void {
+  if (depth > MAX_RENDER_DEPTH || !(node instanceof Y.XmlElement)) return;
   if (node.nodeName === "image") {
     const src = String(node.getAttribute("src") || "");
     if (src) out.add(src);
   }
-  for (const child of node.toArray()) collectImageSources(child, out);
+  for (const child of node.toArray()) collectImageSources(child, out, depth + 1);
 }
 
-function renderNode(node: Y.XmlElement | Y.XmlText | Y.XmlHook, imageResolver?: (src: string) => string | null): string {
+export function renderDocumentXmlNode(
+  node: Y.XmlElement | Y.XmlText | Y.XmlHook,
+  imageResolver?: (src: string) => string | null,
+  depth = 0,
+): string {
+  if (depth > MAX_RENDER_DEPTH) return "";
   if (node instanceof Y.XmlText) return inline(node);
   if (!(node instanceof Y.XmlElement)) return "";
-  const children = node.toArray().map((child) => renderNode(child, imageResolver)).join("");
+  const children = node.toArray().map((child) => renderDocumentXmlNode(child, imageResolver, depth + 1)).join("");
   switch (node.nodeName) {
     case "paragraph": {
-      const align = node.getAttribute("textAlign");
+      const align = safeTextAlign(node.getAttribute("textAlign"));
       const lineHeight = node.getAttribute("lineHeight");
       const styles: string[] = [];
-      if (align) styles.push("text-align:" + escapeHtml(String(align)));
+      if (align) styles.push("text-align:" + align);
       if (lineHeight && /^\d+(\.\d+)?$/.test(String(lineHeight))) styles.push("line-height:" + String(lineHeight));
       return "<p" + (styles.length ? ' style="' + styles.join(";") + '"' : "") + ">" + (children || "<br>") + "</p>";
     }
     case "heading": {
       const level = Math.min(6, Math.max(1, Number(node.getAttribute("level")) || 2));
       const lineHeight = node.getAttribute("lineHeight");
-      const align = node.getAttribute("textAlign");
+      const align = safeTextAlign(node.getAttribute("textAlign"));
       const styles: string[] = [];
-      if (align) styles.push("text-align:" + escapeHtml(String(align)));
+      if (align) styles.push("text-align:" + align);
       if (lineHeight && /^\d+(\.\d+)?$/.test(String(lineHeight))) styles.push("line-height:" + String(lineHeight));
       return "<h" + level + (styles.length ? ' style="' + styles.join(";") + '"' : "") + ">" + children + "</h" + level + ">";
     }
     case "bulletList": return "<ul>" + children + "</ul>";
     case "orderedList": {
-      const start = Number(node.getAttribute("start")) || 1;
+      const rawStart = Math.floor(Number(node.getAttribute("start")));
+      const start = Number.isFinite(rawStart) && rawStart >= 1 && rawStart <= 9999 ? rawStart : 1;
       return '<ol start="' + start + '">' + children + "</ol>";
     }
     case "listItem": return "<li>" + children + "</li>";
@@ -121,8 +142,10 @@ function renderNode(node: Y.XmlElement | Y.XmlText | Y.XmlHook, imageResolver?: 
     case "tableHeader":
     case "tableCell": {
       const tag = node.nodeName === "tableHeader" ? "th" : "td";
-      const colspan = Number(node.getAttribute("colspan")) > 1 ? ' colspan="' + Number(node.getAttribute("colspan")) + '"' : "";
-      const rowspan = Number(node.getAttribute("rowspan")) > 1 ? ' rowspan="' + Number(node.getAttribute("rowspan")) + '"' : "";
+      const rawCol = Math.floor(Number(node.getAttribute("colspan")));
+      const rawRow = Math.floor(Number(node.getAttribute("rowspan")));
+      const colspan = Number.isFinite(rawCol) && rawCol > 1 ? ' colspan="' + Math.min(50, rawCol) + '"' : "";
+      const rowspan = Number.isFinite(rawRow) && rawRow > 1 ? ' rowspan="' + Math.min(200, rawRow) + '"' : "";
       return "<" + tag + colspan + rowspan + ">" + (children || "<br>") + "</" + tag + ">";
     }
     default: return children;
@@ -158,7 +181,7 @@ export async function renderStoredDocumentHtml(
   const doc = new Y.Doc();
   try {
     await loadDocumentUpdatesIntoYDoc(db, fileId, doc);
-    const html = doc.getXmlFragment("default").toArray().map((node) => renderNode(node, imageResolver)).join("");
+    const html = doc.getXmlFragment("default").toArray().map((node) => renderDocumentXmlNode(node, imageResolver)).join("");
     return { html, title: file.name, mime: file.mime };
   } finally {
     doc.destroy();
@@ -179,7 +202,7 @@ export async function renderStoredDocumentHtmlAsyncImages(
     const sources = new Set<string>();
     for (const node of nodes) collectImageSources(node, sources);
     const resolver = await prepareImages(sources);
-    const html = nodes.map((node) => renderNode(node, resolver)).join("");
+    const html = nodes.map((node) => renderDocumentXmlNode(node, resolver)).join("");
     return { html, title: file.name, mime: file.mime };
   } finally {
     doc.destroy();

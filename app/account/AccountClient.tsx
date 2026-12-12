@@ -156,21 +156,21 @@ export default function AccountClient(){
                 <span>当前密码</span>
                 <span className="login-password">
                   <input name="currentPassword" type={visible.current?"text":"password"} value={currentPassword} onChange={event=>setCurrentPassword(event.target.value)} placeholder="输入当前使用的密码" maxLength={128} autoComplete="current-password" disabled={formBusy}/>
-                  <button type="button" className="login-eye" aria-label={visible.current?"隐藏密码":"显示密码"} aria-pressed={visible.current} onClick={()=>toggle("current")} tabIndex={-1}>{visible.current?<EyeOff size={17}/>:<Eye size={17}/>}</button>
+                  <button type="button" className="login-eye" aria-label={visible.current?"隐藏密码":"显示密码"} aria-pressed={visible.current} onClick={()=>toggle("current")}>{visible.current?<EyeOff size={17}/>:<Eye size={17}/>}</button>
                 </span>
               </label>
               <label className="login-field">
                 <span>新密码</span>
                 <span className="login-password">
                   <input name="newPassword" type={visible.next?"text":"password"} value={newPassword} onChange={event=>setNewPassword(event.target.value)} placeholder="至少 8 个字符" maxLength={128} autoComplete="new-password" disabled={formBusy}/>
-                  <button type="button" className="login-eye" aria-label={visible.next?"隐藏密码":"显示密码"} aria-pressed={visible.next} onClick={()=>toggle("next")} tabIndex={-1}>{visible.next?<EyeOff size={17}/>:<Eye size={17}/>}</button>
+                  <button type="button" className="login-eye" aria-label={visible.next?"隐藏密码":"显示密码"} aria-pressed={visible.next} onClick={()=>toggle("next")}>{visible.next?<EyeOff size={17}/>:<Eye size={17}/>}</button>
                 </span>
               </label>
               <label className="login-field">
                 <span>确认新密码</span>
                 <span className="login-password">
                   <input name="confirmPassword" type={visible.confirm?"text":"password"} value={confirmPassword} onChange={event=>setConfirmPassword(event.target.value)} placeholder="再次输入新密码" maxLength={128} autoComplete="new-password" disabled={formBusy}/>
-                  <button type="button" className="login-eye" aria-label={visible.confirm?"隐藏密码":"显示密码"} aria-pressed={visible.confirm} onClick={()=>toggle("confirm")} tabIndex={-1}>{visible.confirm?<EyeOff size={17}/>:<Eye size={17}/>}</button>
+                  <button type="button" className="login-eye" aria-label={visible.confirm?"隐藏密码":"显示密码"} aria-pressed={visible.confirm} onClick={()=>toggle("confirm")}>{visible.confirm?<EyeOff size={17}/>:<Eye size={17}/>}</button>
                 </span>
               </label>
               <p className="account-hint">建议使用字母与数字组合，不要与其他网站使用相同密码。</p>

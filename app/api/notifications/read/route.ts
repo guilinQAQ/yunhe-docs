@@ -1,4 +1,5 @@
 import { api, body, context, HttpError, json, mutation } from "@/app/server/store";
+import { chunkArray } from "@/app/server/sql-chunks";
 
 export const dynamic = "force-dynamic";
 
@@ -13,10 +14,16 @@ export async function POST(request: Request) {
     } else {
       const ids = Array.isArray(input.ids) ? input.ids.filter((value): value is string => typeof value === "string" && value.length > 0).slice(0, 100) : [];
       if (!ids.length) throw new HttpError(400, "请选择要标记的通知。");
-      const placeholders = ids.map(() => "?").join(",");
-      await ctx.db.prepare("UPDATE notifications SET read_at = ? WHERE user_id = ? AND id IN (" + placeholders + ")").bind(now, ctx.user.id, ...ids).run();
+      const statements = chunkArray(ids, 50).map((batch) => {
+        const placeholders = batch.map(() => "?").join(",");
+        return ctx.db.prepare("UPDATE notifications SET read_at = ? WHERE user_id = ? AND id IN (" + placeholders + ")").bind(now, ctx.user.id, ...batch);
+      });
+      await ctx.db.batch(statements);
     }
-    const unread = await ctx.db.prepare("SELECT count(*) AS total FROM notifications WHERE user_id = ? AND read_at IS NULL").bind(ctx.user.id).first<{ total: number }>();
+    const unread = await ctx.db
+      .prepare("SELECT count(*) AS total FROM notifications n JOIN memberships m ON m.workspace_id = n.workspace_id AND m.user_id = n.user_id WHERE n.user_id = ? AND n.read_at IS NULL")
+      .bind(ctx.user.id)
+      .first<{ total: number }>();
     return json({ ok: true, unreadCount: Number(unread?.total || 0) });
   });
 }

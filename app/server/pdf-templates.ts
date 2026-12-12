@@ -3,6 +3,7 @@ import { renderStoredDocumentHtmlAsyncImages } from "./document-html";
 import { cellPosition, columnLabel, type SheetNumberFormat, type SheetRow } from "./sheets";
 import { ensurePages, mergeFilter, pageFilter, pickPage, stripPageCell } from "./sheet-pages";
 import { displayValue, formatCellDisplay } from "../sheets/formula";
+import { chunkArray } from "./sql-chunks";
 
 type Bucket = { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
 export type PdfHtml = { html: string; title: string; landscape: boolean };
@@ -26,12 +27,16 @@ export async function buildDocumentPdfHtml(db: D1Database, bucket: Bucket, fileI
     const imageMap = new Map<string, string>();
     if (referencedIds.size > 0) {
       const ids = [...referencedIds];
-      const placeholders = ids.map(() => "?").join(",");
-      const images = await db
-        .prepare(`SELECT id, object_key, mime FROM document_images WHERE file_id = ? AND id IN (${placeholders})`)
-        .bind(fileId, ...ids)
-        .all<{ id: string; object_key: string; mime: string }>();
-      for (const image of images.results) {
+      const allImages: { id: string; object_key: string; mime: string }[] = [];
+      for (const batch of chunkArray(ids, 50)) {
+        const placeholders = batch.map(() => "?").join(",");
+        const images = await db
+          .prepare(`SELECT id, object_key, mime FROM document_images WHERE file_id = ? AND id IN (${placeholders})`)
+          .bind(fileId, ...batch)
+          .all<{ id: string; object_key: string; mime: string }>();
+        allImages.push(...images.results);
+      }
+      for (const image of allImages) {
         try {
           const object = await bucket.get(image.object_key);
           if (!object) continue;
@@ -102,6 +107,7 @@ export async function buildSheetPdfHtml(db: D1Database, fileId: string, pageId?:
 
   const cells = new Map(rows.results.map((cell) => [stripPageCell(fileId, page.id, cell.cell) || cell.cell, cell]));
   const lookup = (ref: string) => cells.get(ref)?.value;
+  const formulaCache = new Map<string, number | null>();
 
   const mergeRows = await db
     .prepare("SELECT start_cell, end_cell FROM sheet_merges WHERE file_id = ? AND " + mFilter.where)
@@ -146,7 +152,7 @@ export async function buildSheetPdfHtml(db: D1Database, fileId: string, pageId?:
       if (covered.has(ref)) continue;
       const cell = cells.get(ref);
       const raw = cell?.value ?? "";
-      const evaluated = displayValue(ref, raw, lookup);
+      const evaluated = displayValue(ref, raw, lookup, formulaCache);
       const numFmt = (["general", "number", "percent", "currency"].includes(cell?.number_format || "")
         ? cell?.number_format
         : "general") as SheetNumberFormat;

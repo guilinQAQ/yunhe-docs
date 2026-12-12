@@ -137,7 +137,8 @@
 
 
 /* ===== 字号/颜色/高亮/对齐/表格 ===== */
-.format-toolbar{flex-wrap:wrap;row-gap:4px}
+@media(min-width:851px){.format-toolbar{flex-wrap:wrap;row-gap:4px}}
+@media(max-width:850px){.format-toolbar{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start}}
 .format-toolbar>select{height:28px;border:1px solid #e3e9e3;border-radius:5px;background:#fff;color:#4e5d55;font-size:12px;padding:0 4px}
 .color-tool{display:inline-flex;align-items:center;gap:3px;height:30px;padding:0 5px;border-radius:5px;color:#606b7a;cursor:pointer}
 .color-tool:hover{background:#edf3f0}

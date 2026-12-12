@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, FileText, Link2, LoaderCircle, LockKeyhole, Trash2, Users, X } from "lucide-react";
 import { apiRequest } from "./document-sync";
+import { useDialogTrap } from "../useDialogTrap";
 import "./share.css";
 
 type Member = { userId: string; name: string; email: string; role: string; granted: boolean; effectiveRole: string };
@@ -19,6 +20,8 @@ export default function SharePanel({ id, name, onClose, onNotice }: { id: string
   const [copied, setCopied] = useState(false);
   const [link] = useState(() => (typeof window !== "undefined" ? window.location.href : ""));
   const [shareLinks, setShareLinks] = useState<ShareLink[]>([]);
+  const [linksLoading, setLinksLoading] = useState(true);
+  const [linksError, setLinksError] = useState("");
   const [expiry, setExpiry] = useState("7");
   const [customDays, setCustomDays] = useState("14");
   const [sharePassword, setSharePassword] = useState("");
@@ -46,21 +49,23 @@ export default function SharePanel({ id, name, onClose, onNotice }: { id: string
     let active = true;
     apiRequest<{ links: ShareLink[] }>(`/api/files/${id}/share-links`)
       .then((res) => {
-        if (active) setShareLinks(res.links);
+        if (active) {
+          setShareLinks(res.links);
+          setLinksError("");
+        }
       })
-      .catch(() => undefined);
+      .catch((cause) => {
+        if (active) setLinksError(cause instanceof Error ? cause.message : "公开链接加载失败");
+      })
+      .finally(() => {
+        if (active) setLinksLoading(false);
+      });
     return () => {
       active = false;
     };
   }, [id]);
 
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    panel.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    return () => {
-      previous?.focus?.();
-    };
-  }, []);
+  useDialogTrap(panel, onClose);
 
   async function reloadPermissions() {
     setLoading(true);
@@ -264,8 +269,8 @@ export default function SharePanel({ id, name, onClose, onNotice }: { id: string
                 className="share-public-password"
                 type="password"
                 aria-label="公开链接访问密码"
-                placeholder="访问密码（可选）"
-                minLength={4}
+                placeholder="访问密码（可选，至少 6 位）"
+                minLength={6}
                 maxLength={64}
                 value={sharePassword}
                 onChange={(event) => setSharePassword(event.target.value)}
@@ -276,7 +281,16 @@ export default function SharePanel({ id, name, onClose, onNotice }: { id: string
               </button>
             </div>
           )}
-          {shareLinks.length ? (
+          {linksLoading ? (
+            <div className="share-members-empty">
+              <LoaderCircle size={16} className="spin" />
+              <span>正在读取公开链接…</span>
+            </div>
+          ) : linksError ? (
+            <div className="share-members-empty error" role="alert">
+              {linksError}
+            </div>
+          ) : shareLinks.length ? (
             <ul className="share-public-list">
               {shareLinks.map((item) => (
                 <li key={item.id}>

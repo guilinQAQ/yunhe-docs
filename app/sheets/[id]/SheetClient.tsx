@@ -1,17 +1,18 @@
 "use client";
-import {useCallback,useEffect,useMemo,useRef,useState} from "react";
+import {lazy,memo,Suspense,useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {AlertCircle,AlignCenter,AlignLeft,AlignRight,ArrowDown,ArrowLeft,ArrowUp,Bold,CheckCheck,ClipboardPaste,Columns3,Copy,Download,Eye,FileSpreadsheet,Italic,LoaderCircle,PaintBucket,Palette,Pin,Printer,Redo2,RefreshCw,Rows3,Search,Table,Undo2,Upload,X} from "lucide-react";
 import {cellName,columnLabel,displayValue,formatCellDisplay,type CellNumberFormat} from "../formula";
-import {downloadSheetCsv,downloadSheetExcel,parseSheetFile} from "../sheet-io";
-import {cellInRange,conditionalMatches,type ConditionalRule,type ValidationRule} from "../sheet-rules";
-import SheetRulesPanel from "../SheetRulesPanel";
-import SheetChartsPanel from "../SheetChartsPanel";
-import SheetPivotPanel from "../SheetPivotPanel";
+import {conditionalMatches,type ConditionalRule,type ValidationRule} from "../sheet-rules";
 import {type SheetChart} from "../sheet-charts";
 import {type PivotConfig} from "../sheet-pivot";
-import {connectRealtime,type RealtimeConnection} from "../../realtime";
+import {connectRealtime,type RealtimeConnection,type RealtimeStatus} from "../../realtime";
 import {downloadPdfJob} from "../../pdf-client";
+import ActionDialog, {type ActionDialogSpec} from "../../ActionDialog";
 import "../sheet.css";
+
+const SheetRulesPanel = lazy(() => import("../SheetRulesPanel"));
+const SheetChartsPanel = lazy(() => import("../SheetChartsPanel"));
+const SheetPivotPanel = lazy(() => import("../SheetPivotPanel"));
 
 type Role = "owner" | "editor" | "viewer";
 type SheetPage = { id: string; name: string; cols: number; rows: number };
@@ -65,12 +66,144 @@ function mergeCells(previous: Record<string, SheetCell>, incoming: Snapshot["cel
 }
 
 function parseCellRef(cell: string): { col: number; row: number } | null {
-  const match = /^([A-Z]{1,2})([1-9][0-9]{0,2})$/.exec(cell);
+  const match = /^([A-Z]{1,2})([1-9][0-9]{0,2})$/.exec(cell.trim().toUpperCase());
   if (!match) return null;
   let col = 0;
   for (const char of match[1]) col = col * 26 + char.charCodeAt(0) - 64;
   return { col, row: Number(match[2]) };
 }
+
+function safeDownloadFilename(name: string) {
+  return (name || "表格").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 80) || "表格";
+}
+
+function escapeCsvCell(value: string) {
+  return /[",\r\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
+}
+
+function downloadSheetCsvPure(name: string, cols: number, rows: number, cells: Record<string, SheetCell>) {
+  const lookup = (cell: string) => cells[cell]?.value;
+  const cache = new Map<string, number | null>();
+  const lines: string[] = [];
+  for (let row = 0; row < rows; row += 1) {
+    const line: string[] = [];
+    for (let col = 0; col < cols; col += 1) {
+      const cell = cellName(col, row);
+      const raw = cells[cell]?.value ?? "";
+      const text = raw.startsWith("=") ? displayValue(cell, raw, lookup, cache) : raw;
+      line.push(escapeCsvCell(text));
+    }
+    lines.push(line.join(","));
+  }
+  const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = safeDownloadFilename(name) + ".csv";
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+type GridCellProps = {
+  cell: string;
+  col: number;
+  row: number;
+  rowSpan?: number;
+  colSpan?: number;
+  isMerged: boolean;
+  style?: SheetCell;
+  display: string;
+  condBg?: string;
+  condColor?: string;
+  condBold?: boolean;
+  isEditing: boolean;
+  editDraft: string;
+  isSelected: boolean;
+  isActive: boolean;
+  readOnly: boolean;
+  onSelect: (col: number, row: number, shiftKey: boolean, target: HTMLDivElement) => void;
+  onStartEdit: (cell: string, col: number, row: number) => void;
+  onCellKeyDown: (event: React.KeyboardEvent<HTMLDivElement>, col: number, row: number, cell: string) => void;
+  onEditChange: (value: string) => void;
+  onEditKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+  onCommitEdit: () => void;
+};
+
+const GridCell = memo(function GridCell({
+  cell,
+  col,
+  row,
+  rowSpan,
+  colSpan,
+  isMerged,
+  style,
+  display,
+  condBg,
+  condColor,
+  condBold,
+  isEditing,
+  editDraft,
+  isSelected,
+  isActive,
+  readOnly,
+  onSelect,
+  onStartEdit,
+  onCellKeyDown,
+  onEditChange,
+  onEditKeyDown,
+  onCommitEdit,
+}: GridCellProps) {
+  const raw = style?.value ?? "";
+  const bg = condBg || style?.background || undefined;
+  const tdStyle = bg || style?.border ? { background: bg, border: style?.border ? "1px solid #7fa38f" : undefined } : undefined;
+  const inline = {
+    fontWeight: condBold ? 700 : style?.bold ? 700 : 400,
+    fontStyle: style?.italic ? "italic" : "normal",
+    color: condColor || style?.color || undefined,
+    textAlign: (style?.align || "left") as CellAlign,
+  };
+  return (
+    <td
+      rowSpan={rowSpan}
+      colSpan={colSpan}
+      className={(isSelected ? "selected " : "") + (isActive ? "active " : "") + (raw.startsWith("=") ? "has-formula " : "") + (isMerged ? "merged" : "")}
+      style={tdStyle}
+    >
+      {isEditing ? (
+        <input
+          className="sheet-input"
+          autoFocus
+          maxLength={4000}
+          value={editDraft}
+          aria-label={"编辑 " + cell}
+          onChange={(event) => onEditChange(event.target.value)}
+          onFocus={(event) => {
+            const length = event.currentTarget.value.length;
+            event.currentTarget.setSelectionRange(length, length);
+          }}
+          onKeyDown={onEditKeyDown}
+          onBlur={onCommitEdit}
+        />
+      ) : (
+        <div
+          className="sheet-cell"
+          data-cell={cell}
+          role="gridcell"
+          tabIndex={isActive ? 0 : -1}
+          aria-label={cell + (raw ? "：" + raw : "：空白")}
+          aria-readonly={readOnly}
+          title={raw || undefined}
+          style={inline}
+          onClick={(event) => onSelect(col, row, event.shiftKey, event.currentTarget)}
+          onDoubleClick={() => onStartEdit(cell, col, row)}
+          onKeyDown={(event) => onCellKeyDown(event, col, row, cell)}
+        >
+          <span>{display}</span>
+        </div>
+      )}
+    </td>
+  );
+});
 
 function SheetEditor({ id }: { id: string }) {
   const [meta, setMeta] = useState<SheetMeta | null>(null);
@@ -81,7 +214,18 @@ function SheetEditor({ id }: { id: string }) {
   );
   const activePageRef = useRef<string | null>(activePageId);
   const realtimeRef = useRef<RealtimeConnection | null>(null);
+  const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>("closed");
   const loadRef = useRef<((silent: boolean, page?: string | null) => Promise<void>) | null>(null);
+  const pdfAbortRef = useRef<AbortController | null>(null);
+  const [dialogSpec, setDialogSpec] = useState<ActionDialogSpec | null>(null);
+  const snapshotFpRef = useRef({
+    meta: "",
+    merges: "",
+    conditional: "",
+    validations: "",
+    charts: "",
+    pivot: "",
+  });
   const [pageBusy, setPageBusy] = useState(false);
   const [conditionalRules, setConditionalRules] = useState<ConditionalRule[]>([]);
   const [validationRules, setValidationRules] = useState<ValidationRule[]>([]);
@@ -144,10 +288,36 @@ function SheetEditor({ id }: { id: string }) {
 
   useEffect(() => {
     aliveRef.current = true;
-    return () => { aliveRef.current = false; };
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (pendingRef.current > 0 || saveFailedRef.current || pivotDirtyRef.current) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      aliveRef.current = false;
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      if (pivotTimerRef.current) {
+        clearTimeout(pivotTimerRef.current);
+        pivotTimerRef.current = null;
+      }
+      pdfAbortRef.current?.abort();
+    };
   }, []);
   useEffect(() => { editingRef.current = editing; }, [editing]);
   useEffect(() => { activePageRef.current = activePageId; }, [activePageId]);
+
+  const askConfirm = useCallback((options: Omit<Extract<ActionDialogSpec, { kind: "confirm" }>, "kind" | "resolve">) =>
+    new Promise<boolean>((resolve) => {
+      setDialogSpec({ kind: "confirm", ...options, resolve });
+    }), []);
+
+  const askPrompt = useCallback((options: Omit<Extract<ActionDialogSpec, { kind: "prompt" }>, "kind" | "resolve">) =>
+    new Promise<string | null>((resolve) => {
+      setDialogSpec({ kind: "prompt", ...options, resolve });
+    }), []);
+
   const load = useCallback(async (silent: boolean, requestedPage?: string | null) => {
     if (pollingRef.current) return;
     pollingRef.current = true;
@@ -157,10 +327,20 @@ function SheetEditor({ id }: { id: string }) {
       const response = await fetch("/api/sheets/" + id + pageQuery, { cache: "no-store" });
       if (response.status === 401) {
         if (!silent) setFatal({ kind: "auth", message: "请先登录云合账号，再打开这份表格。" });
+        else {
+          saveFailedRef.current = true;
+          setSaveState("error");
+          setNotice("登录状态已失效，请重新登录以继续同步修改。");
+        }
         return;
       }
       if (response.status === 404) {
         if (!silent) setFatal({ kind: "missing", message: "表格不存在或你没有访问权限。" });
+        else {
+          saveFailedRef.current = true;
+          setSaveState("error");
+          setNotice("当前表格已不可访问或已被移除，无法继续保存。");
+        }
         return;
       }
       const data = await response.json().catch(() => ({})) as Snapshot & { error?: string };
@@ -172,17 +352,49 @@ function SheetEditor({ id }: { id: string }) {
         activePageRef.current = data.sheet.pageId;
         setNotice("当前工作表已被其他成员删除，已自动切换到“" + data.sheet.pageName + "”。");
       }
-      setMeta(data.sheet);
-      setActivePageId(data.sheet.pageId);
+      const fp = snapshotFpRef.current;
+      const metaFp = JSON.stringify(data.sheet);
+      if (metaFp !== fp.meta) {
+        fp.meta = metaFp;
+        setMeta(data.sheet);
+      }
+      setActivePageId((prev) => (prev === data.sheet.pageId ? prev : data.sheet.pageId));
       setReady(true);
       setFatal(null);
-      setMerges(data.merges ?? []);
-      setConditionalRules(data.conditional ?? []);
-      setValidationRules(data.validations ?? []);
-      setCharts(data.charts ?? []);
-      if (!pivotDirtyRef.current) setPivotConfig(data.pivot ?? null);
+      const nextMerges = data.merges ?? [];
+      const mergesFp = JSON.stringify(nextMerges);
+      if (mergesFp !== fp.merges) {
+        fp.merges = mergesFp;
+        setMerges(nextMerges);
+      }
+      const nextCond = data.conditional ?? [];
+      const condFp = JSON.stringify(nextCond);
+      if (condFp !== fp.conditional) {
+        fp.conditional = condFp;
+        setConditionalRules(nextCond);
+      }
+      const nextVal = data.validations ?? [];
+      const valFp = JSON.stringify(nextVal);
+      if (valFp !== fp.validations) {
+        fp.validations = valFp;
+        setValidationRules(nextVal);
+      }
+      const nextCharts = data.charts ?? [];
+      const chartsFp = JSON.stringify(nextCharts);
+      if (chartsFp !== fp.charts) {
+        fp.charts = chartsFp;
+        setCharts(nextCharts);
+      }
+      if (!pivotDirtyRef.current) {
+        const nextPivot = data.pivot ?? null;
+        const pivotFp = JSON.stringify(nextPivot);
+        if (pivotFp !== fp.pivot) {
+          fp.pivot = pivotFp;
+          setPivotConfig(nextPivot);
+        }
+      }
       setCells((previous) => mergeCells(previous, data.cells, inflightRef.current, editingRef.current?.cell ?? null));
-      if (!titleFocusedRef.current) setTitle(data.sheet.name);
+      if (!titleFocusedRef.current) setTitle((prev) => (prev === data.sheet.name ? prev : data.sheet.name));
       setSaveState((previous) => previous === "saving" || previous === "error" ? previous : "saved");
     } catch (error) {
       if (!aliveRef.current) return;
@@ -197,9 +409,11 @@ function SheetEditor({ id }: { id: string }) {
   useEffect(() => { loadRef.current = load; }, [load]);
   useEffect(() => {
     if (!ready) return;
-    const connection = connectRealtime(id, () => { void loadRef.current?.(true); });
+    const connection = connectRealtime(id, () => { void loadRef.current?.(true); }, (status) => {
+      setRealtimeStatus(status);
+    });
     realtimeRef.current = connection;
-    return () => { connection.close(); realtimeRef.current = null; };
+    return () => { connection.close(); realtimeRef.current = null; setRealtimeStatus("closed"); };
   }, [id, ready]);
 
   useEffect(() => {
@@ -209,9 +423,23 @@ function SheetEditor({ id }: { id: string }) {
 
   useEffect(() => {
     if (!ready) return;
-    const timer = setInterval(() => void load(true), 1500);
-    return () => clearInterval(timer);
-  }, [load, ready]);
+    const pollMs = realtimeStatus === "open" ? 8000 : 1500;
+    const tick = () => {
+      if (document.hidden || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+      void load(true);
+    };
+    const timer = setInterval(tick, pollMs);
+    const onResume = () => {
+      if (!document.hidden && (typeof navigator === "undefined" || navigator.onLine !== false)) void load(true);
+    };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("online", onResume);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("online", onResume);
+    };
+  }, [load, ready, realtimeStatus]);
 
   useEffect(() => {
     if (!notice) return;
@@ -221,10 +449,29 @@ function SheetEditor({ id }: { id: string }) {
 
   const evaluated = useMemo(() => {
     const lookup = (cell: string) => cells[cell]?.value;
+    const cache = new Map<string, number | null>();
     const map: Record<string, string> = {};
-    for (const [cell, item] of Object.entries(cells)) map[cell] = displayValue(cell, item.value, lookup);
+    for (const [cell, item] of Object.entries(cells)) map[cell] = displayValue(cell, item.value, lookup, cache);
     return map;
   }, [cells]);
+
+  const parsedConditionalRules = useMemo(() => {
+    const list: { rule: ConditionalRule; minCol: number; maxCol: number; minRow: number; maxRow: number }[] = [];
+    for (const rule of conditionalRules) {
+      const [start, end = start] = rule.range.toUpperCase().split(":");
+      const a = parseCellRef(start);
+      const b = parseCellRef(end);
+      if (!a || !b) continue;
+      list.push({
+        rule,
+        minCol: Math.min(a.col, b.col),
+        maxCol: Math.max(a.col, b.col),
+        minRow: Math.min(a.row, b.row),
+        maxRow: Math.max(a.row, b.row),
+      });
+    }
+    return list;
+  }, [conditionalRules]);
 
   const shown = useMemo(() => {
     const map: Record<string, string> = {};
@@ -327,18 +574,21 @@ function SheetEditor({ id }: { id: string }) {
 
   async function applyStyle(patch: Partial<Pick<SheetCell, "bold" | "italic" | "color" | "background" | "align" | "numberFormat" | "border">>) {
     if (!meta || !canEdit || !selectedCells.length) return;
+    const targetCells = [...selectedCells];
+    const previousSnapshot = new Map<string, SheetCell | undefined>();
     setSaveState("saving");
     setCells(previous => {
       const next = { ...previous };
-      for (const cell of selectedCells) {
-        const base = next[cell] ?? { value: "", updatedAt: new Date().toISOString(), bold: false, italic: false, color: null, background: null, align: "left" as CellAlign, numberFormat: "general" as CellNumberFormat, border: false };
+      for (const cell of targetCells) {
+        previousSnapshot.set(cell, previous[cell]);
+        const base = next[cell] ?? { value: "", updatedAt: "", bold: false, italic: false, color: null, background: null, align: "left" as CellAlign, numberFormat: "general" as CellNumberFormat, border: false };
         next[cell] = { ...base, ...patch };
       }
       return next;
     });
     try {
-      for (let index = 0; index < selectedCells.length; index += 100) {
-        const chunk = selectedCells.slice(index, index + 100);
+      for (let index = 0; index < targetCells.length; index += 100) {
+        const chunk = targetCells.slice(index, index + 100);
         const response = await fetch("/api/sheets/" + id + "/styles" + pageSuffix, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cells: chunk.map(cell => ({ cell, ...patch })) }) });
         const data = await response.json().catch(() => ({})) as { cells?: { cell: string; bold: boolean; italic: boolean; color: string | null; background: string | null; align: string; numberFormat: CellNumberFormat; border: boolean; updatedAt: string }[]; error?: string };
         if (!response.ok) throw new Error(data.error || "格式保存失败。");
@@ -353,9 +603,21 @@ function SheetEditor({ id }: { id: string }) {
           });
         }
       }
-      if (aliveRef.current) { setSaveState("saved"); realtimeRef.current?.send(); }
+      if (aliveRef.current) { saveFailedRef.current = false; setSaveState("saved"); realtimeRef.current?.send(); }
     } catch (error) {
-      if (aliveRef.current) { setSaveState("error"); setNotice(error instanceof Error ? error.message : "格式保存失败。"); }
+      saveFailedRef.current = true;
+      if (aliveRef.current) {
+        setCells(previous => {
+          const next = { ...previous };
+          for (const [cell, prev] of previousSnapshot.entries()) {
+            if (prev === undefined) delete next[cell];
+            else next[cell] = prev;
+          }
+          return next;
+        });
+        setSaveState("error");
+        setNotice(error instanceof Error ? error.message : "格式保存失败。");
+      }
     }
   }
 
@@ -380,35 +642,38 @@ function SheetEditor({ id }: { id: string }) {
     pendingRef.current += 1;
     setSaveState("saving");
     setCells((previous) => {
-      const base = previous[cell] ?? { value: "", updatedAt: new Date().toISOString(), bold: false, italic: false, color: null, background: null, align: "left" as CellAlign, numberFormat: "general" as CellNumberFormat, border: false };
+      const base = previous[cell] ?? { value: "", updatedAt: "", bold: false, italic: false, color: null, background: null, align: "left" as CellAlign, numberFormat: "general" as CellNumberFormat, border: false };
       return { ...previous, [cell]: { ...base, value } };
     });
+    const rollback = () => {
+      if (previousValue === undefined || !aliveRef.current) return;
+      setCells((previous) => {
+        const base = previous[cell];
+        return base ? { ...previous, [cell]: { ...base, value: previousValue } } : previous;
+      });
+      const top = undoStack.current[undoStack.current.length - 1];
+      if (top && top.cell === cell && top.after === value && top.before === previousValue) {
+        undoStack.current.pop();
+        syncHistoryFlags();
+      }
+    };
     try {
       const response = await fetch("/api/sheets/" + id + "/cells/" + cell + pageSuffix, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
       const data = await response.json().catch(() => ({})) as { cell?: string; value?: string; updatedAt?: string; error?: string };
       if (!response.ok) {
-        if (response.status === 400 && previousValue !== undefined && aliveRef.current) {
-          setCells((previous) => {
-            const base = previous[cell];
-            return base ? { ...previous, [cell]: { ...base, value: previousValue } } : previous;
-          });
-          const top = undoStack.current[undoStack.current.length - 1];
-          if (top && top.cell === cell && top.after === value && top.before === previousValue) {
-            undoStack.current.pop();
-            syncHistoryFlags();
-          }
-        }
+        rollback();
         throw new Error(data.error || "单元格保存失败，请重试。");
       }
       if (!aliveRef.current) return;
       saveFailedRef.current = false;
       setCells((previous) => {
-        const base = previous[cell] ?? { value: "", updatedAt: new Date().toISOString(), bold: false, italic: false, color: null, background: null, align: "left" as CellAlign, numberFormat: "general" as CellNumberFormat, border: false };
-        return { ...previous, [cell]: { ...base, value: String(data.value ?? value), updatedAt: String(data.updatedAt || new Date().toISOString()) } };
+        const base = previous[cell] ?? { value: "", updatedAt: "", bold: false, italic: false, color: null, background: null, align: "left" as CellAlign, numberFormat: "general" as CellNumberFormat, border: false };
+        return { ...previous, [cell]: { ...base, value: String(data.value ?? value), updatedAt: String(data.updatedAt || base.updatedAt) } };
       });
       setMeta((previous) => previous ? { ...previous, updatedAt: data.updatedAt || previous.updatedAt } : previous);
       realtimeRef.current?.send();
     } catch (error) {
+      rollback();
       saveFailedRef.current = true;
       if (aliveRef.current) {
         setSaveState("error");
@@ -729,8 +994,11 @@ function SheetEditor({ id }: { id: string }) {
   }, [id, pageSuffix]);
 
   async function downloadServerPdf() {
+    pdfAbortRef.current?.abort();
+    const controller = new AbortController();
+    pdfAbortRef.current = controller;
     try {
-      const blob = await downloadPdfJob("sheet", id, activePageId, (text) => setNotice(text));
+      const blob = await downloadPdfJob("sheet", id, activePageId, (text) => setNotice(text), controller.signal);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -739,16 +1007,64 @@ function SheetEditor({ id }: { id: string }) {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setNotice("PDF 已生成并下载。");
     } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       setNotice((error instanceof Error ? error.message : "PDF 生成失败") + "，已打开浏览器打印作为备用。");
       window.print();
     }
   }
 
+  async function exportExcel() {
+    if (!meta) return;
+    try {
+      setNotice("正在生成 Excel 文件…");
+      const { downloadSheetExcel } = await import("../sheet-io");
+      await downloadSheetExcel(meta.name, cols, rows, cells);
+      setNotice("Excel 已导出。");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Excel 导出失败。");
+    }
+  }
+
+  async function selectRangeByPrompt() {
+    const input = await askPrompt({
+      title: "跳转或框选单元格",
+      message: "输入单个单元格（如 B2）或范围（如 A1:D10），方便触控设备快速选区。",
+      label: "单元格或范围",
+      defaultValue: rangeLabel,
+      placeholder: "例如 A1:C8",
+      confirmLabel: "定位选区",
+    });
+    if (!input) return;
+    const parts = input.trim().toUpperCase().split(":");
+    const start = parseCellRef(parts[0] || "");
+    const end = parts[1] ? parseCellRef(parts[1]) : start;
+    if (!start || !end) {
+      setNotice("请输入有效的单元格地址，例如 A1 或 A1:C8。");
+      return;
+    }
+    const clampCol = (c: number) => Math.max(0, Math.min(cols - 1, c - 1));
+    const clampRow = (r: number) => Math.max(0, Math.min(rows - 1, r - 1));
+    const s = { col: clampCol(start.col), row: clampRow(start.row) };
+    const e = { col: clampCol(end.col), row: clampRow(end.row) };
+    setSelection(s);
+    setRangeEnd(s.col === e.col && s.row === e.row ? null : e);
+  }
+
   async function importSpreadsheet(file: File) {
     if (!meta || !canEdit || importing) return;
-    if (!window.confirm("导入会覆盖当前表格的全部内容和格式，确定继续吗？")) return;
+    const confirmed = await askConfirm({
+      title: "覆盖导入表格",
+      message: "导入会覆盖当前工作表的全部内容和格式，确定继续吗？",
+      confirmLabel: "继续导入",
+      danger: true,
+    });
+    if (!confirmed) {
+      if (importInput.current) importInput.current.value = "";
+      return;
+    }
     setImporting(true);
     try {
+      const { parseSheetFile } = await import("../sheet-io");
       const parsed = await parseSheetFile(file);
       const response = await fetch("/api/sheets/" + id + "/import" + pageSuffix, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed) });
       const data = await response.json().catch(() => ({})) as { error?: string };
@@ -785,6 +1101,12 @@ function SheetEditor({ id }: { id: string }) {
 
   function switchPage(pageId: string) {
     if (!meta || pageId === activePageId) return;
+    if (pivotTimerRef.current) {
+      clearTimeout(pivotTimerRef.current);
+      pivotTimerRef.current = null;
+    }
+    pivotDirtyRef.current = false;
+    snapshotFpRef.current = { meta: "", merges: "", conditional: "", validations: "", charts: "", pivot: "" };
     setPageBusy(true);
     setEditing(null);
     setSelection({ col: 0, row: 0 });
@@ -807,7 +1129,14 @@ function SheetEditor({ id }: { id: string }) {
 
   async function addPage() {
     if (!meta || !canEdit || pageBusy) return;
-    const name = window.prompt("新建工作表", "Sheet" + (meta.pages.length + 1))?.trim();
+    const rawName = await askPrompt({
+      title: "新建工作表",
+      label: "工作表名称",
+      defaultValue: "Sheet" + (meta.pages.length + 1),
+      maxLength: 60,
+      confirmLabel: "创建",
+    });
+    const name = rawName?.trim();
     if (!name) return;
     setPageBusy(true);
     try {
@@ -825,7 +1154,14 @@ function SheetEditor({ id }: { id: string }) {
 
   async function renamePage(page: SheetPage) {
     if (!meta || !canEdit || pageBusy) return;
-    const name = window.prompt("重命名工作表", page.name)?.trim();
+    const rawName = await askPrompt({
+      title: "重命名工作表",
+      label: "工作表名称",
+      defaultValue: page.name,
+      maxLength: 60,
+      confirmLabel: "保存",
+    });
+    const name = rawName?.trim();
     if (!name || name === page.name) return;
     setPageBusy(true);
     try {
@@ -843,7 +1179,13 @@ function SheetEditor({ id }: { id: string }) {
   async function deletePage(page: SheetPage) {
     if (!meta || !canEdit || pageBusy) return;
     if (meta.pages.length <= 1) { setNotice("至少保留一个工作表。"); return; }
-    if (!window.confirm("删除工作表“" + page.name + "”及其全部内容？此操作不可撤销。")) return;
+    const confirmed = await askConfirm({
+      title: "删除工作表",
+      message: "删除工作表“" + page.name + "”及其全部内容？此操作不可撤销。",
+      confirmLabel: "删除工作表",
+      danger: true,
+    });
+    if (!confirmed) return;
     setPageBusy(true);
     try {
       const response = await fetch("/api/sheets/" + id + "/pages?id=" + encodeURIComponent(page.id), { method: "DELETE" });
@@ -859,6 +1201,45 @@ function SheetEditor({ id }: { id: string }) {
       setPageBusy(false);
     }
   }
+
+  const gridHandlersRef = useRef({
+    startEdit,
+    cellKeyDown,
+    editKeyDown,
+    commitEdit,
+  });
+  useEffect(() => {
+    gridHandlersRef.current = { startEdit, cellKeyDown, editKeyDown, commitEdit };
+  });
+
+  const handleSelectCell = useCallback((col: number, row: number, shiftKey: boolean, target: HTMLDivElement) => {
+    if (shiftKey) setRangeEnd({ col, row });
+    else {
+      setSelection({ col, row });
+      setRangeEnd(null);
+    }
+    target.focus({ preventScroll: true });
+  }, []);
+
+  const handleStartEditCell = useCallback((cell: string, col: number, row: number) => {
+    gridHandlersRef.current.startEdit(cell, col, row);
+  }, []);
+
+  const handleCellKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>, col: number, row: number, cell: string) => {
+    gridHandlersRef.current.cellKeyDown(event, col, row, cell);
+  }, []);
+
+  const handleEditChange = useCallback((value: string) => {
+    setEditing((previous) => (previous ? { ...previous, draft: value } : previous));
+  }, []);
+
+  const handleEditKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
+    gridHandlersRef.current.editKeyDown(event);
+  }, []);
+
+  const handleCommitEdit = useCallback(() => {
+    gridHandlersRef.current.commitEdit(null);
+  }, []);
 
   function retry() {
     setFatal(null);
@@ -877,9 +1258,13 @@ function SheetEditor({ id }: { id: string }) {
     </div>;
   }
 
-  function conditionalStyle(cell: string, value: string) {
-    for (const rule of conditionalRules) {
-      if (cellInRange(cell, rule.range) && conditionalMatches(value, rule)) return rule.style;
+  function conditionalStyle(col: number, row: number, value: string) {
+    const c = col + 1;
+    const r = row + 1;
+    for (const entry of parsedConditionalRules) {
+      if (c >= entry.minCol && c <= entry.maxCol && r >= entry.minRow && r <= entry.maxRow && conditionalMatches(value, entry.rule)) {
+        return entry.rule.style;
+      }
     }
     return null;
   }
@@ -931,7 +1316,7 @@ function SheetEditor({ id }: { id: string }) {
       <span className={"sheet-role " + meta.role}>{meta.role === "owner" ? "所有者" : meta.role === "editor" ? "可编辑" : "仅查看"}</span>
     </header>
     <div className="sheet-formula-bar">
-      <span className="sheet-name-box" title="当前单元格或选区">{rangeLabel}</span>
+      <button type="button" className="sheet-name-box" title="点击输入单元格或范围快速选区（如 A1:C8）" aria-label={"当前选区 " + rangeLabel + "，点击输入选区"} onClick={() => void selectRangeByPrompt()}>{rangeLabel}</button>
       <span className="sheet-fx" aria-hidden="true">fx</span>
       <input
         ref={formulaInputRef}
@@ -958,9 +1343,9 @@ function SheetEditor({ id }: { id: string }) {
       <button type="button" className="sheet-tool" onClick={() => void resize({ cols: cols + 1 })} disabled={readOnly || resizing || cols >= 26} title={cols >= 26 ? "最多 26 列" : "在右侧加一列"}><Columns3 size={15} />加列</button>
       <span className="sheet-tool-sep" aria-hidden="true" />
       <button type="button" className="sheet-tool" onClick={() => importInput.current?.click()} disabled={readOnly || importing} title="导入 Excel 或 CSV（会覆盖当前内容）"><Upload size={15} />导入</button>
-      <input ref={importInput} type="file" accept=".xlsx,.xls,.csv,text/csv" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importSpreadsheet(file); }} />
-      <button type="button" className="sheet-tool" onClick={() => downloadSheetExcel(meta.name, cols, rows, cells)} disabled={importing} title="导出 Excel（.xlsx）"><FileSpreadsheet size={15} />导出 Excel</button>
-      <button type="button" className="sheet-tool" onClick={() => downloadSheetCsv(meta.name, cols, rows, cells)} disabled={importing} title="导出 CSV"><Download size={15} />导出 CSV</button>
+      <input ref={importInput} type="file" accept=".xlsx,.csv,text/csv" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importSpreadsheet(file); }} />
+      <button type="button" className="sheet-tool" onClick={() => void exportExcel()} disabled={importing} title="导出 Excel（.xlsx）"><FileSpreadsheet size={15} />导出 Excel</button>
+      <button type="button" className="sheet-tool" onClick={() => downloadSheetCsvPure(meta.name, cols, rows, cells)} disabled={importing} title="导出 CSV"><Download size={15} />导出 CSV</button>
       <button type="button" className="sheet-tool" onClick={() => window.print()} title="打印当前表格，或在打印窗口选择“另存为 PDF”"><Printer size={15} />打印</button>
       <button type="button" className="sheet-tool" onClick={() => void downloadServerPdf()} title="服务端生成 PDF（当前工作表）"><Download size={15} />导出 PDF</button>
       <span className="sheet-size">{cols} 列 × {rows} 行</span>
@@ -996,7 +1381,7 @@ function SheetEditor({ id }: { id: string }) {
       <span className="sheet-toolbar-spacer" />
     </div>
     <main className="sheet-main">
-      <div className="sheet-grid-wrap" ref={gridRef}>
+      <div className="sheet-grid-wrap" ref={gridRef} tabIndex={0} role="region" aria-label={meta.name + " 表格滚动区域"}>
         <table className={"sheet-grid" + (freezeFirst ? " freeze-first" : "")} role="grid" aria-label={meta.name + " 表格"} aria-readonly={readOnly}>
           <thead>
             <tr>
@@ -1019,35 +1404,34 @@ function SheetEditor({ id }: { id: string }) {
                 const raw = style?.value ?? "";
                 const evalVal = evaluated[cell] ?? raw;
                 const isEditing = editing?.cell === cell;
-                const isSelected = inSelection(col, row);
-                const isActive = selection.col === col && selection.row === row;
-                const condition = conditionalStyle(cell, evalVal);
-                const inline = { fontWeight: condition?.bold ? 700 : style?.bold ? 700 : 400, fontStyle: style?.italic ? "italic" : "normal", color: condition?.color || style?.color || undefined, textAlign: (style?.align || "left") as "left" | "center" | "right" };
-                return <td key={cell} rowSpan={merge?.rowSpan} colSpan={merge?.colSpan} className={(isSelected ? "selected " : "") + (isActive ? "active " : "") + (raw.startsWith("=") ? "has-formula " : "") + (merge ? "merged" : "")} style={condition?.background || style?.background || style?.border ? { background: condition?.background || style?.background || undefined, border: style?.border ? "1px solid #7fa38f" : undefined } : undefined}>
-                  {isEditing ? <input
-                    className="sheet-input"
-                    autoFocus
-                    maxLength={4000}
-                    value={editing.draft}
-                    aria-label={"编辑 " + cell}
-                    onChange={(event) => setEditing((previous) => previous ? { ...previous, draft: event.target.value } : previous)}
-                    onFocus={(event) => { const length = event.currentTarget.value.length; event.currentTarget.setSelectionRange(length, length); }}
-                    onKeyDown={editKeyDown}
-                    onBlur={() => commitEdit(null)}
-                  /> : <div
-                    className="sheet-cell"
-                    data-cell={cell}
-                    role="gridcell"
-                    tabIndex={isActive ? 0 : -1}
-                    aria-label={cell + (raw ? "：" + raw : "：空白")}
-                    aria-readonly={readOnly}
-                    title={raw || undefined}
-                    style={inline}
-                    onClick={(event) => { if (event.shiftKey) setRangeEnd({ col, row }); else { setSelection({ col, row }); setRangeEnd(null); } event.currentTarget.focus({ preventScroll: true }); }}
-                    onDoubleClick={() => startEdit(cell, col, row)}
-                    onKeyDown={(event) => cellKeyDown(event, col, row, cell)}
-                  ><span>{shown[cell] ?? ""}</span></div>}
-                </td>;
+                const condition = parsedConditionalRules.length ? conditionalStyle(col, row, evalVal) : null;
+                return (
+                  <GridCell
+                    key={cell}
+                    cell={cell}
+                    col={col}
+                    row={row}
+                    rowSpan={merge?.rowSpan}
+                    colSpan={merge?.colSpan}
+                    isMerged={Boolean(merge)}
+                    style={style}
+                    display={shown[cell] ?? ""}
+                    condBg={condition?.background}
+                    condColor={condition?.color}
+                    condBold={condition?.bold}
+                    isEditing={isEditing}
+                    editDraft={isEditing ? editing.draft : ""}
+                    isSelected={inSelection(col, row)}
+                    isActive={selection.col === col && selection.row === row}
+                    readOnly={readOnly}
+                    onSelect={handleSelectCell}
+                    onStartEdit={handleStartEditCell}
+                    onCellKeyDown={handleCellKeyDown}
+                    onEditChange={handleEditChange}
+                    onEditKeyDown={handleEditKeyDown}
+                    onCommitEdit={handleCommitEdit}
+                  />
+                );
               })}
             </tr>;
             })}
@@ -1056,16 +1440,18 @@ function SheetEditor({ id }: { id: string }) {
       </div>
     </main>
     <nav className="sheet-tabs" aria-label="工作表">
-      {meta.pages.map((page) => <button
-        key={page.id}
-        type="button"
-        role="tab"
-        aria-selected={page.id === meta.pageId}
-        className={"sheet-tab" + (page.id === meta.pageId ? " active" : "")}
-        onClick={() => switchPage(page.id)}
-        onDoubleClick={() => void renamePage(page)}
-        title="单击切换，双击重命名"
-      >{page.name}</button>)}
+      <div className="sheet-tablist" role="tablist" aria-label="工作表标签">
+        {meta.pages.map((page) => <button
+          key={page.id}
+          type="button"
+          role="tab"
+          aria-selected={page.id === meta.pageId}
+          className={"sheet-tab" + (page.id === meta.pageId ? " active" : "")}
+          onClick={() => switchPage(page.id)}
+          onDoubleClick={() => void renamePage(page)}
+          title="单击切换，双击重命名"
+        >{page.name}</button>)}
+      </div>
       {!readOnly && <button type="button" className="sheet-tab-add" onClick={() => void addPage()} disabled={pageBusy} title="新建工作表" aria-label="新建工作表">＋</button>}
       {activePage && !readOnly && <span className="sheet-tab-actions">
         <button type="button" onClick={() => void renamePage(activePage)} disabled={pageBusy}>重命名</button>
@@ -1080,9 +1466,12 @@ function SheetEditor({ id }: { id: string }) {
       <span>Enter 下移 · Tab 右移 · 双击或直接输入编辑</span>
       <span>{meta.cols} × {meta.rows}</span>
     </footer>
-    {pivotMode && <SheetPivotPanel range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} values={evaluated} config={pivotConfig} canEdit={canEdit} onChange={savePivot} onClose={() => setPivotMode(false)} />}
-    {chartsMode && <SheetChartsPanel range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} charts={charts} values={evaluated} canEdit={canEdit} onClose={() => setChartsMode(false)} onSave={saveCharts} />}
-    {rulesMode && <SheetRulesPanel mode={rulesMode} range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} conditional={conditionalRules} validations={validationRules} canEdit={canEdit} onClose={() => setRulesMode(null)} onSave={saveRules} />}
+    <Suspense fallback={null}>
+      {pivotMode && <SheetPivotPanel range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} values={evaluated} config={pivotConfig} canEdit={canEdit} onChange={savePivot} onClose={() => setPivotMode(false)} />}
+      {chartsMode && <SheetChartsPanel range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} charts={charts} values={evaluated} canEdit={canEdit} onClose={() => setChartsMode(false)} onSave={saveCharts} />}
+      {rulesMode && <SheetRulesPanel mode={rulesMode} range={cellName(bounds.minCol, bounds.minRow) + (bounds.minCol === bounds.maxCol && bounds.minRow === bounds.maxRow ? "" : ":" + cellName(bounds.maxCol, bounds.maxRow))} conditional={conditionalRules} validations={validationRules} canEdit={canEdit} onClose={() => setRulesMode(null)} onSave={saveRules} />}
+    </Suspense>
+    <ActionDialog spec={dialogSpec} onDone={() => setDialogSpec(null)} />
     {notice && <div className="sheet-notice" role="status"><AlertCircle size={16} /><span>{notice}</span><button type="button" aria-label="关闭提示" onClick={() => setNotice("")}><X size={14} /></button></div>}
   </div>;
 }

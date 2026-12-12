@@ -1,10 +1,13 @@
-import { api, body, HttpError, json, mutation, requireDb } from "@/app/server/store";
+import { api, body, HttpError, mutation, requireDb } from "@/app/server/store";
 import { hashPassword, validatePassword, verifyPassword } from "@/app/server/password";
-import { hashToken, parseCookies, resolveSessionUser, SESSION_COOKIE } from "@/app/server/session";
+import { createSession, parseCookies, resolveSessionUser, SESSION_COOKIE } from "@/app/server/session";
+import { jsonWithCookies } from "@/app/server/auth";
+import { isSecureRequest } from "@/app/server/auth-guard";
+import { clearRateLimit, enforceRateLimit } from "@/app/server/rate-limit";
 
 export const dynamic = "force-dynamic";
 
-// 修改当前账号的密码：校验当前密码，更新 PBKDF2 哈希，并让其他设备上的会话立即失效。
+// 修改当前账号的密码：校验当前密码，更新 PBKDF2 哈希，撤销旧会话并为当前设备轮换新会话。
 export async function POST(request: Request) {
   return api(async () => {
     mutation(request);
@@ -12,6 +15,9 @@ export async function POST(request: Request) {
     const token = parseCookies(request.headers.get("cookie"))[SESSION_COOKIE] ?? "";
     const user = await resolveSessionUser(db, token);
     if (!user) throw new HttpError(401, "请先登录。");
+
+    const limitKey = "password:user:" + user.id;
+    await enforceRateLimit(db, limitKey, { limit: 10, windowMs: 15 * 60 * 1000, message: "密码修改尝试过于频繁，请稍后再试。" });
 
     const input = await body(request);
     const currentPassword = typeof input.currentPassword === "string" ? input.currentPassword : "";
@@ -29,13 +35,12 @@ export async function POST(request: Request) {
     catch (error) { throw new HttpError(400, error instanceof Error ? error.message : "密码无效。"); }
 
     const { salt, hash } = await hashPassword(newPassword);
-    const tokenHash = await hashToken(token);
     await db.batch([
       db.prepare("UPDATE user_credentials SET password_hash = ?, salt = ? WHERE user_id = ?").bind(hash, salt, user.id),
-      // 当前设备的会话保留，其余设备需要重新登录。
-      db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").bind(user.id, tokenHash),
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
     ]);
-
-    return json({ ok: true });
+    await clearRateLimit(db, limitKey);
+    const rotated = await createSession(db, user.id, isSecureRequest(request));
+    return jsonWithCookies({ ok: true }, 200, [rotated.cookie]);
   });
 }

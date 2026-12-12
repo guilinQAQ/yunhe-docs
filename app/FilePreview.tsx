@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownToLine, FileArchive, FileImage, FileText, LoaderCircle, X } from "lucide-react";
+import { useDialogTrap } from "./useDialogTrap";
 
 export type PreviewTarget = {
   id: string;
@@ -99,34 +100,17 @@ function FilePreviewModal({
   const [text, setText] = useState("");
   const [objectUrl, setObjectUrl] = useState("");
   const [truncated, setTruncated] = useState(false);
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
-  const downloadHref = "/api/files/" + file.id;
+  const stableClose = useCallback(() => onCloseRef.current(), []);
+  useDialogTrap(dialogRef, stableClose);
 
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const timer = window.setTimeout(() => closeRef.current?.focus(), 40);
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onCloseRef.current();
-      }
-    };
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("keydown", handleKey);
-      document.body.style.overflow = previousOverflow;
-      previous?.focus?.();
-    };
-  }, []);
+  const downloadHref = "/api/files/" + file.id;
 
   useEffect(() => {
     if (mode === "unsupported") return;
@@ -183,7 +167,7 @@ function FilePreviewModal({
 
   return (
     <div className="file-preview-layer" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className={"file-preview-dialog mode-" + mode} role="dialog" aria-modal="true" aria-labelledby="file-preview-title">
+      <div ref={dialogRef} className={"file-preview-dialog mode-" + mode} role="dialog" aria-modal="true" aria-labelledby="file-preview-title">
         <header className="file-preview-head">
           <span className={"file-preview-type " + mode} aria-hidden="true"><TypeIcon mode={mode} /></span>
           <div className="file-preview-title">
@@ -194,7 +178,7 @@ function FilePreviewModal({
             <a className="button secondary file-preview-download" href={downloadHref} download={file.name} aria-label={"下载 " + file.name} title="下载文件">
               <ArrowDownToLine size={16} /><span>下载</span>
             </a>
-            <button ref={closeRef} type="button" className="icon-button file-preview-close" aria-label="关闭预览" title="关闭预览（Esc）" onClick={onClose}>
+            <button type="button" className="icon-button file-preview-close" aria-label="关闭预览" title="关闭预览（Esc）" onClick={onClose}>
               <X size={20} />
             </button>
           </div>

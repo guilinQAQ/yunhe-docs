@@ -16,12 +16,14 @@ const BLOCK_TYPES = new Set(["paragraph", "heading", "listItem", "blockquote", "
 
 type JsonNode = { type?: string; text?: string; content?: JsonNode[]; attrs?: Record<string, unknown> };
 
-function walk(node: JsonNode | undefined, out: string[]) {
-  if (!node || typeof node !== "object") return;
+const MAX_WALK_DEPTH = 64;
+
+function walk(node: JsonNode | undefined, out: string[], depth = 0) {
+  if (depth > MAX_WALK_DEPTH || !node || typeof node !== "object") return;
   if (node.type === "hardBreak") { out.push("\n"); return; }
   if (typeof node.text === "string") { out.push(node.text); return; }
   const children = Array.isArray(node.content) ? node.content : [];
-  for (const child of children) walk(child, out);
+  for (const child of children) walk(child, out, depth + 1);
   if (typeof node.type === "string" && BLOCK_TYPES.has(node.type)) out.push("\n");
 }
 

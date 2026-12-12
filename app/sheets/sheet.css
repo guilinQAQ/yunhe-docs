@@ -125,7 +125,8 @@
 
 /* ===== 公式栏、选区统计、查找与打印 ===== */
 .sheet-formula-bar{display:flex;align-items:center;gap:8px;height:38px;padding:0 20px;background:#fff;border-bottom:1px solid #e7ece6;flex:none}
-.sheet-name-box{display:inline-flex;align-items:center;justify-content:center;min-width:72px;height:26px;padding:0 8px;border:1px solid #dfe8de;border-radius:6px;background:#f7faf7;color:#3f7a5c;font-size:11px;font-weight:600;white-space:nowrap}
+.sheet-name-box{display:inline-flex;align-items:center;justify-content:center;min-width:72px;height:26px;padding:0 8px;border:1px solid #dfe8de;border-radius:6px;background:#f7faf7;color:#3f7a5c;font-size:11px;font-weight:600;white-space:nowrap;cursor:pointer}
+.sheet-name-box:hover{background:#edf6f0;border-color:#bdd8c5}
 .sheet-fx{color:#7e9c8b;font-size:13px;font-style:italic;font-family:Georgia,serif;flex:none}
 .sheet-formula-input{flex:1;min-width:0;height:28px;padding:0 8px;border:1px solid transparent;border-radius:5px;background:#fbfdfb;color:#33453a;font-size:12px;font-family:inherit}
 .sheet-formula-input:hover:not(:disabled){border-color:#d7e5da;background:#fff}
@@ -167,6 +168,7 @@
 
 /* ===== 多工作表 tabs ===== */
 .sheet-tabs{display:flex;align-items:center;gap:4px;padding:5px 20px 0;background:#f7faf7;border-top:1px solid #e7ece6;overflow-x:auto;flex:none;scrollbar-width:thin}
+.sheet-tablist{display:flex;align-items:center;gap:4px;flex:none}
 .sheet-tab{flex:none;height:30px;max-width:180px;padding:0 13px;border:1px solid transparent;border-bottom:0;border-radius:7px 7px 0 0;background:transparent;color:#7a8a7f;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sheet-tab:hover{background:#edf5ef;color:#37795c}
 .sheet-tab.active{background:#fff;border-color:#dfe8df;color:#2f7a58;font-weight:600;box-shadow:0 -1px 0 #deeee5 inset}
@@ -179,7 +181,8 @@
 @media(max-width:560px){
   .sheet-tabs{padding:4px 10px 0;gap:2px}
   .sheet-tab{height:28px;max-width:120px;padding:0 9px;font-size:10.5px}
-  .sheet-tab-actions{display:none}
+  .sheet-tab-actions{display:flex;padding-left:4px;gap:2px}
+  .sheet-tab-actions button{padding:0 5px;font-size:10px}
 }
 @media print{.sheet-tabs{display:none!important}}
 

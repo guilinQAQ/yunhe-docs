@@ -28,8 +28,6 @@
 .share-public-foot p{margin:0;flex:1;min-width:240px;line-height:1.7}
 .share-public-foot a{color:#2f6f54;text-decoration:none}
 .share-public-foot a:hover{text-decoration:underline}
-@media(max-width:700px){.share-public-paper{margin:4px 10px 0;padding:30px 22px 46px;border-radius:8px}.share-public-paper h1{font-size:23px}.share-public-head{padding:14px 16px}}
-
 .share-password-card{max-width:520px;margin:80px auto 0;padding:40px 42px 44px}
 .share-password-card h1{font-size:22px;margin-bottom:14px}
 .share-password-tip{font-size:12.5px;line-height:1.8;color:#8a978f;margin:10px 0}
@@ -37,5 +35,11 @@
 .share-password-form{display:flex;gap:8px;margin:18px 0 10px}
 .share-password-form input{flex:1;min-width:0;height:38px;border:1px solid #dbe5df;border-radius:7px;padding:0 11px;font-size:14px}
 .share-password-form button{height:38px;padding:0 18px;border-radius:7px;background:#2c8566;color:#fff;font-size:13px}
-
 .share-public-content img.share-public-image{display:block;width:100%;max-width:100%;height:auto;margin:16px auto;border-radius:8px}
+@media(max-width:700px){
+  .share-public-paper{margin:4px 10px 0;padding:30px 18px 46px;border-radius:8px}
+  .share-password-card{margin:28px 10px 0;padding:26px 20px 30px}
+  .share-public-paper h1{font-size:23px}
+  .share-public-head{padding:14px 16px}
+  .share-public-content table{display:block;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+}

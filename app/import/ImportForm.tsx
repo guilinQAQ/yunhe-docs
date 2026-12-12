@@ -1,10 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, FileText, FileUp, LoaderCircle, TriangleAlert } from "lucide-react";
-import { generateJSON } from "@tiptap/core";
-import StarterKit from "@tiptap/starter-kit";
-import mammoth from "mammoth";
-import { TableKit } from "@tiptap/extension-table";
 import { versionText } from "../docs/version-utils";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -50,13 +46,23 @@ export default function ImportForm() {
     setName(selected.name.replace(/\.docx$/i, "").slice(0, 180) || "导入的文档");
     setContent(null); setStats(null); setPreview(""); setWarnings(0); setSkipped({ tables: 0, images: 0 }); setBusy(true);
     try {
-      const buffer = await selected.arrayBuffer();
+      const [buffer, mammothMod, coreMod, starterMod, tableMod] = await Promise.all([
+        selected.arrayBuffer(),
+        import("mammoth"),
+        import("@tiptap/core"),
+        import("@tiptap/starter-kit"),
+        import("@tiptap/extension-table"),
+      ]);
+      const mammoth = mammothMod.default ?? mammothMod;
       // 图片暂不上传，只保留占位提示；表格会转换成编辑器支持的表格节点。
       const result = await mammoth.convertToHtml({ arrayBuffer: buffer }, { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: "" })) });
       const images = (result.value.match(/<img\b[^>]*>/gi) || []).length;
       const html = result.value.replace(/<img\b[^>]*>/gi, "");
       setSkipped({ tables: 0, images });
-      const json = generateJSON(html, [StarterKit.configure({ undoRedo: false, link: { openOnClick: false } }), TableKit.configure({ table: { resizable: false } })]);
+      const json = coreMod.generateJSON(html, [
+        starterMod.default.configure({ undoRedo: false, link: { openOnClick: false } }),
+        tableMod.TableKit.configure({ table: { resizable: false } }),
+      ]);
       const jsonChars = JSON.stringify(json).length;
       if (jsonChars > MAX_JSON_CHARS) throw new Error("转换后的内容过大，请先在 Word 中拆分文档后再导入。");
       setWarnings(result.messages.filter((message) => message.type === "warning" || message.type === "error").length);

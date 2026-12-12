@@ -74,31 +74,82 @@ export function resolveFallbackHeaderIdentity(
 export function isTrustedOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
-  const allowed = new Set<string>();
+  let parsedUrl: URL;
   try {
-    allowed.add(new URL(request.url).origin);
+    parsedUrl = new URL(request.url);
   } catch {
     return false;
   }
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
-  if (forwardedHost) allowed.add(forwardedProto + "://" + forwardedHost);
+  const allowed = new Set<string>([parsedUrl.origin]);
+  const isLoopbackUrl = isLoopbackHost(parsedUrl.host);
+  const forwardedProtoRaw = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const forwardedProto = forwardedProtoRaw === "https" || forwardedProtoRaw === "http" ? forwardedProtoRaw : null;
+  const effectiveProto =
+    parsedUrl.protocol === "https:"
+      ? "https"
+      : isLoopbackUrl && forwardedProto
+        ? forwardedProto
+        : parsedUrl.protocol.replace(/:$/, "");
+
+  if (isLoopbackUrl) {
+    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+    if (forwardedHost) allowed.add(effectiveProto + "://" + forwardedHost);
+  }
   const host = request.headers.get("host")?.trim();
   if (host) {
-    allowed.add("https://" + host);
-    allowed.add("http://" + host);
+    allowed.add(effectiveProto + "://" + host);
   }
   return allowed.has(origin);
 }
 
 export function isSecureRequest(request: Request): boolean {
   try {
-    if (new URL(request.url).protocol === "https:") return true;
+    const parsed = new URL(request.url);
+    if (parsed.protocol === "https:") return true;
+    if (isLoopbackHost(parsed.host)) {
+      const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+      return proto === "https";
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function applySecurityHeaders(response: Response, request: Request): Response {
+  if (response.status === 101) return response;
+  const headers = new Headers(response.headers);
+  if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
+  if (!headers.has("X-Frame-Options")) headers.set("X-Frame-Options", "DENY");
+  if (!headers.has("Permissions-Policy")) headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+
+  let pathname = "/";
+  try {
+    pathname = new URL(request.url).pathname;
   } catch {
     // ignore malformed URL
   }
-  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
-  return proto === "https";
+  const isShareRoute = pathname.startsWith("/share/");
+  if (!headers.has("Referrer-Policy")) {
+    headers.set("Referrer-Policy", isShareRoute ? "no-referrer" : "strict-origin-when-cross-origin");
+  }
+  if (isSecureRequest(request) && !headers.has("Strict-Transport-Security")) {
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+
+  const contentType = (headers.get("content-type") || "").toLowerCase();
+  if (contentType.includes("text/html") && !headers.has("Content-Security-Policy")) {
+    const csp = isShareRoute
+      ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      : "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+    headers.set("Content-Security-Policy", csp);
+  }
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 export function formatShareAccessCookie(

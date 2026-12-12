@@ -2,11 +2,23 @@ import http.client, json, time, uuid, sys
 
 BASE='127.0.0.1:'+ (sys.argv[1] if len(sys.argv)>1 else '8787')
 run=uuid.uuid4().hex[:10]
-alice,bob,charlie=[f'qa_{run}_{x}' for x in ['alice','bob','charlie']]
 checks=0
+def register(name):
+    email=f'qa_{run}_{name}@example.test'
+    raw=json.dumps({'name':name,'email':email,'password':'py-test-pass-123'}).encode()
+    c=http.client.HTTPConnection(BASE,timeout=30)
+    c.request('POST','/api/auth/register',body=raw,headers={'Connection':'close','Origin':'http://'+BASE,'Content-Type':'application/json','Content-Length':str(len(raw))})
+    r=c.getresponse(); b=r.read(); code=r.status
+    set_cookies=r.headers.get_all('Set-Cookie') or []
+    c.close()
+    assert code==201,(name,code,b[:300])
+    cookie=next(v.split(';')[0] for v in set_cookies if v.startswith('yunhe_session='))
+    return {'id':json.loads(b)['user']['id'],'cookie':cookie}
+
+alice,bob,charlie=[register(x) for x in ['alice','bob','charlie']]
 def req(user,path,method='GET',data=None,status=200,origin='http://'+BASE,raw=None,ctype=None):
     headers={'Connection':'close'}
-    if user: headers.update({'oai-authenticated-user-id':user,'oai-authenticated-user-email':user+'@example.test'})
+    if user: headers['Cookie']=user['cookie']
     if method!='GET' and origin: headers['Origin']=origin
     if data is not None: raw=json.dumps(data).encode(); ctype='application/json'
     if ctype: headers['Content-Type']=ctype
@@ -64,21 +76,21 @@ ef=upload(charlie,'editor.txt',root)['id']
 patch(charlie,ef,{'name':'renamed.txt'})
 req(charlie,'/api/files/'+f+'/comments','POST',{'body':'Review complete'},201)
 assert req(bob,'/api/files/'+f+'/comments')[0]['comments'][0]['body']=='Review complete'
-req(charlie,'/api/members/'+bob,'DELETE',status=403)
+req(charlie,'/api/members/'+bob['id'],'DELETE',status=403)
 ok('Editor upload, rename, comments and admin restrictions')
 separate=upload(alice,'separate.txt',nested)['id']; patch(alice,separate,{'trashed':True})
 patch(alice,root,{'trashed':True}); req(alice,'/api/files/'+f,status=404)
 patch(alice,root,{'trashed':False}); req(alice,'/api/files/'+f)
 assert next(x for x in state(alice)['files'] if x['id']==separate)['trashed']
 ok('Folder trash and restore retain earlier deletions')
-req(alice,'/api/members/'+charlie,'PATCH',{'role':'viewer'})
+req(alice,'/api/members/'+charlie['id'],'PATCH',{'role':'viewer'})
 req(charlie,'/api/join','POST',{'token':editorToken})
 assert state(charlie)['workspace']['role']=='viewer'
-req(alice,'/api/members/'+bob,'DELETE')
+req(alice,'/api/members/'+bob['id'],'DELETE')
 req(bob,'/api/join','POST',{'token':token},410)
 assert state(bob)['workspace']['id']==b['workspace']['id']
 ok('Downgrade and removal resist old invitation replay')
-req(alice,'/api/members/'+alice,'DELETE',status=403)
+req(alice,'/api/members/'+alice['id'],'DELETE',status=403)
 patch(alice,root,{'trashed':True}); req(alice,'/api/files/'+root,'DELETE')
 assert not any(x['id']==f for x in state(alice)['files'])
 ok('Owner protection and permanent folder deletion')

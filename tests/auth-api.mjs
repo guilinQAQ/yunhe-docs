@@ -123,4 +123,29 @@ const meAgain = await request("/api/auth/me", { cookie: aliceCookie });
 assert.equal(meAgain.body.user.email, email);
 pass("会话 cookie 可以反复使用");
 
+const secondDevice = await request("/api/auth/login", { method: "POST", data: { email, password } });
+expect(secondDevice, 200, "第二台设备登录");
+const revokeOthers = await request("/api/auth/sessions/revoke-others", { method: "POST", cookie: aliceCookie });
+expect(revokeOthers, 200, "退出其他设备");
+assert.equal((await request("/api/state", { cookie: secondDevice.cookie })).status, 401, "其他设备会话必须失效");
+assert.equal((await request("/api/state", { cookie: aliceCookie })).status, 200, "当前设备会话应保持有效");
+pass("一键退出其他设备仅吊销其他会话");
+
+const thirdDevice = await request("/api/auth/login", { method: "POST", data: { email, password } });
+expect(thirdDevice, 200, "第三台设备登录");
+const newPassword = "alice-new-pass-456";
+const changed = await request("/api/auth/password", {
+  method: "POST",
+  cookie: aliceCookie,
+  data: { currentPassword: password, newPassword },
+});
+expect(changed, 200, "修改密码");
+assert.ok(changed.cookie && changed.cookie !== aliceCookie, "修改密码必须轮换下发新会话 Cookie");
+assert.equal((await request("/api/state", { cookie: aliceCookie })).status, 401, "改密前的当前旧 Cookie 必须立即失效");
+assert.equal((await request("/api/state", { cookie: thirdDevice.cookie })).status, 401, "改密前的其他设备 Cookie 必须立即失效");
+assert.equal((await request("/api/state", { cookie: changed.cookie })).status, 200, "改密后的新会话 Cookie 必须有效");
+assert.equal((await request("/api/auth/login", { method: "POST", data: { email, password } })).status, 401, "旧密码不可再登录");
+expect(await request("/api/auth/login", { method: "POST", data: { email, password: newPassword } }), 200, "新密码登录");
+pass("修改密码轮换当前会话并吊销全部旧设备会话");
+
 console.log("\n本地账号 API 集成测试全部通过：" + checks + " 组");

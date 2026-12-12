@@ -94,7 +94,7 @@ export default function LoginClient(){
             <span>密码</span>
             <span className="login-password">
               <input name="password" type={showPassword?"text":"password"} value={password} onChange={event=>setPassword(event.target.value)} placeholder={registering?"至少 8 个字符":"输入密码"} maxLength={128} autoComplete={registering?"new-password":"current-password"} disabled={busy}/>
-              <button type="button" className="login-eye" aria-label={showPassword?"隐藏密码":"显示密码"} aria-pressed={showPassword} onClick={()=>setShowPassword(!showPassword)} tabIndex={-1}>{showPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button>
+              <button type="button" className="login-eye" aria-label={showPassword?"隐藏密码":"显示密码"} aria-pressed={showPassword} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button>
             </span>
           </label>
           {error&&<div className="login-error" role="alert"><Info size={15}/><span>{error}</span></div>}

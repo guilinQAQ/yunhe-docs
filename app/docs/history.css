@@ -19,8 +19,9 @@
 .history-body{display:grid;grid-template-columns:286px minmax(0,1fr);min-height:0;flex:1;overflow:hidden}
 .history-list{display:flex;flex-direction:column;gap:7px;padding:14px 12px 18px;overflow:auto;border-right:1px solid #eef1f4;background:#fafcfb;min-height:0}
 .history-item-wrap{display:flex;flex-direction:column;min-width:0}
+.history-item-row{position:relative;display:flex;flex-direction:column;min-width:0}
 .history-item-wrap.renaming .history-item{border-radius:8px 8px 0 0;border-color:#b7d1c2;background:#f6fbf8;box-shadow:none}
-.history-item{display:flex;flex-direction:column;gap:5px;text-align:left;border:1px solid #e6ece9;border-radius:8px;background:#fff;padding:10px 11px;color:#70808e;min-height:0;cursor:pointer}
+.history-item{display:flex;flex-direction:column;gap:5px;width:100%;text-align:left;border:1px solid #e6ece9;border-radius:8px;background:#fff;padding:10px 30px 10px 11px;color:#70808e;min-height:0;cursor:pointer}
 .history-item:hover{border-color:#b7d1c2;background:#f6fbf8}
 .history-item:focus-visible{outline:2px solid #79a98f;outline-offset:1px}
 .history-item.selected{border-color:#35815f;background:#eff8f3;box-shadow:0 0 0 1px #35815f inset}
@@ -28,7 +29,7 @@
 .history-item-top time{color:#5d7568}
 .history-kind{font-style:normal;font-size:10px;padding:1px 6px;border-radius:99px;background:#eef2f0;color:#8a9a92;margin-left:auto}
 .history-kind.manual{background:#e6f3ec;color:#3d7f61}
-.history-rename{display:grid;place-items:center;width:20px;height:20px;border-radius:4px;color:#a3b3aa;margin-left:2px;flex-shrink:0}
+.history-rename{position:absolute;top:8px;right:8px;display:grid;place-items:center;width:22px;height:22px;border-radius:4px;color:#a3b3aa}
 .history-rename:hover{background:#e3f0e9;color:#357857}
 .history-item-name{font-size:12px;font-weight:600;line-height:1.5;color:#3b6b53;overflow-wrap:anywhere}
 .history-item-preview{font-size:11px;line-height:1.6;color:#85938c;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}

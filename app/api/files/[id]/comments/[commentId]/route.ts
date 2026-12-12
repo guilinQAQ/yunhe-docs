@@ -1,4 +1,5 @@
 import { api, body, context, getFile, HttpError, json, mutation, RouteParams, writable } from "@/app/server/store";
+import { chunkArray } from "@/app/server/sql-chunks";
 
 export const dynamic = "force-dynamic";
 
@@ -42,11 +43,13 @@ export async function DELETE(request: Request, route: RouteParams & { params: Pr
       const replies = await ctx.db.prepare("SELECT id FROM comments WHERE file_id = ? AND parent_id = ?").bind(id, commentId).all<{ id: string }>();
       for (const reply of replies.results) ids.push(reply.id);
     }
-    const placeholders = ids.map(() => "?").join(",");
-    await ctx.db.batch([
-      ctx.db.prepare("DELETE FROM notifications WHERE comment_id IN (" + placeholders + ")").bind(...ids),
-      ctx.db.prepare("DELETE FROM comments WHERE file_id = ? AND id IN (" + placeholders + ")").bind(id, ...ids),
-    ]);
+    const statements: D1PreparedStatement[] = [];
+    for (const batch of chunkArray(ids, 50)) {
+      const placeholders = batch.map(() => "?").join(",");
+      statements.push(ctx.db.prepare("DELETE FROM notifications WHERE comment_id IN (" + placeholders + ")").bind(...batch));
+      statements.push(ctx.db.prepare("DELETE FROM comments WHERE file_id = ? AND id IN (" + placeholders + ")").bind(id, ...batch));
+    }
+    await ctx.db.batch(statements);
     return json({ ok: true, deleted: ids.length });
   });
 }

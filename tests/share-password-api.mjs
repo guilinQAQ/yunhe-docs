@@ -32,6 +32,7 @@ expect(created, 201, "带密码创建");
 assert.equal(created.body.link.hasPassword, true);
 const token = created.body.link.url.split("/").pop();
 const locked = await fetch(base + created.body.link.url);
+assert.equal(locked.headers.get("referrer-policy"), "no-referrer");
 const lockedHtml = await locked.text();
 assert.ok(lockedHtml.includes("share-password-form"), "未解锁时应显示密码表单");
 assert.ok(lockedHtml.includes("访问密码"));
@@ -39,13 +40,13 @@ assert.ok(!lockedHtml.includes("密码分享验收 " + run + " 的正文"), "不
 pass("设置密码后公开页先要求输入密码");
 
 const form = new URLSearchParams({ token, password: "wrong" });
-const wrong = await fetch(base + "/api/share-access", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "manual" });
+const wrong = await fetch(base + "/api/share-access", { method: "POST", headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "manual" });
 assert.equal(wrong.status, 303);
 assert.ok(String(wrong.headers.get("location")).includes("error=1"));
 pass("错误密码返回错误提示");
 
 form.set("password", "test1234");
-const correct = await fetch(base + "/api/share-access", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "manual" });
+const correct = await fetch(base + "/api/share-access", { method: "POST", headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "manual" });
 assert.equal(correct.status, 303);
 const setCookie = (correct.headers.getSetCookie?.() || []).find(value => value.startsWith("yunhe_share_"));
 assert.ok(setCookie, "正确密码应写入分享 Cookie");

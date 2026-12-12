@@ -40,25 +40,27 @@ export async function POST(request: Request, route: Params) {
     const values = [...deduped.values()];
     const cellFilter = pageFilter(id, page.id);
     const mergeWhere = mergeFilter(id, page.id);
-    const firstChunk = values.slice(0, 200).map((item) =>
-      ctx.db.prepare("INSERT OR REPLACE INTO sheet_cells (file_id, cell, value, updated_at) VALUES (?, ?, ?, ?)").bind(id, item.key, item.value, now),
-    );
-    const statements = [
+    // 使用多行 VALUES 压缩到单次原子 batch（每句最多 20 格 = 80 个绑定参数，2000 格仅 100 条语句），防止中途失败清空原表。
+    const insertStatements: D1PreparedStatement[] = [];
+    for (let index = 0; index < values.length; index += 20) {
+      const chunk = values.slice(index, index + 20);
+      const placeholders = chunk.map(() => "(?, ?, ?, ?)").join(", ");
+      const bindings: unknown[] = [];
+      for (const item of chunk) bindings.push(id, item.key, item.value, now);
+      insertStatements.push(
+        ctx.db.prepare("INSERT OR REPLACE INTO sheet_cells (file_id, cell, value, updated_at) VALUES " + placeholders).bind(...bindings),
+      );
+    }
+    const statements: D1PreparedStatement[] = [
       ctx.db.prepare("DELETE FROM sheet_cells WHERE file_id = ? AND " + cellFilter.where).bind(id, ...cellFilter.args),
       ctx.db.prepare("DELETE FROM sheet_merges WHERE file_id = ? AND " + mergeWhere.where).bind(id, ...mergeWhere.args),
       ctx.db.prepare("UPDATE sheet_pages SET cols = ?, rows = ?, updated_at = ? WHERE id = ? AND file_id = ?").bind(dims.cols, dims.rows, now, page.id, id),
       ctx.db.prepare("UPDATE sheets SET updated_at = ? WHERE file_id = ?").bind(now, id),
       ctx.db.prepare("UPDATE files SET updated_at = ?, version = version + 1 WHERE id = ? AND workspace_id = ?").bind(now, id, ctx.workspace.id),
-      ...firstChunk,
+      ...insertStatements,
     ];
     if (legacyPage(id, page.id)) statements.push(ctx.db.prepare("UPDATE sheets SET cols = ?, rows = ? WHERE file_id = ?").bind(dims.cols, dims.rows, id));
     await ctx.db.batch(statements);
-    for (let index = 200; index < values.length; index += 200) {
-      const batch = values.slice(index, index + 200).map((item) =>
-        ctx.db.prepare("INSERT OR REPLACE INTO sheet_cells (file_id, cell, value, updated_at) VALUES (?, ?, ?, ?)").bind(id, item.key, item.value, now),
-      );
-      if (batch.length) await ctx.db.batch(batch);
-    }
     await notifyRealtime(env.REALTIME, id);
     return json({ ok: true, cells: values.length, cols: dims.cols, rows: dims.rows, pageId: page.id, updatedAt: now });
   });

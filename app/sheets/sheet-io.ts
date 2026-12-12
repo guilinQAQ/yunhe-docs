@@ -1,4 +1,5 @@
-import * as XLSX from "xlsx";
+import { readSheet } from "read-excel-file/browser";
+import writeXlsxFile, { type Row } from "write-excel-file/browser";
 import { cellName, displayValue } from "./formula";
 
 type CellLike = { value: string } | undefined;
@@ -17,44 +18,115 @@ function safeFilename(name: string) {
   return (name || "表格").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 80) || "表格";
 }
 
-function sheetMatrix(cols: number, rows: number, cells: CellMap) {
+function sheetMatrix(cols: number, rows: number, cells: CellMap): string[][] {
   const lookup = (cell: string) => cells[cell]?.value;
-  return Array.from({ length: rows }, (_, row) => Array.from({ length: cols }, (_, col) => {
-    const cell = cellName(col, row);
-    const raw = cells[cell]?.value ?? "";
-    return raw.startsWith("=") ? displayValue(cell, raw, lookup) : raw;
-  }));
+  const cache = new Map<string, number | null>();
+  return Array.from({ length: rows }, (_, row) =>
+    Array.from({ length: cols }, (_, col) => {
+      const cell = cellName(col, row);
+      const raw = cells[cell]?.value ?? "";
+      return raw.startsWith("=") ? displayValue(cell, raw, lookup, cache) : raw;
+    }),
+  );
 }
 
-export function downloadSheetExcel(name: string, cols: number, rows: number, cells: CellMap) {
-  const sheet = XLSX.utils.aoa_to_sheet(sheetMatrix(cols, rows, cells));
-  const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, "Sheet1");
-  const data = XLSX.write(book, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
-  download(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), safeFilename(name) + ".xlsx");
+function escapeCsvCell(value: string) {
+  return /[",\r\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
+}
+
+export function parseCsvMatrix(rawText: string, maxRows = 200, maxCols = 26): string[][] {
+  const text = rawText.replace(/^\ufeff/, "");
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  const pushCell = () => {
+    if (row.length < maxCols) row.push(field);
+    field = "";
+  };
+  const pushRow = () => {
+    pushCell();
+    rows.push(row);
+    row = [];
+  };
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      pushCell();
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && text[i + 1] === "\n") i += 1;
+      pushRow();
+      if (rows.length >= maxRows) return rows;
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    pushRow();
+  }
+  return rows;
+}
+
+export async function downloadSheetExcel(name: string, cols: number, rows: number, cells: CellMap) {
+  const matrix: Row[] = sheetMatrix(cols, rows, cells).map((line) =>
+    line.map((text) => (text ? text : null)),
+  );
+  const blob = await writeXlsxFile(matrix, { sheet: "Sheet1" }).toBlob();
+  download(blob, safeFilename(name) + ".xlsx");
 }
 
 export function downloadSheetCsv(name: string, cols: number, rows: number, cells: CellMap) {
-  const sheet = XLSX.utils.aoa_to_sheet(sheetMatrix(cols, rows, cells));
-  const csv = XLSX.utils.sheet_to_csv(sheet);
+  const csv = sheetMatrix(cols, rows, cells)
+    .map((line) => line.map(escapeCsvCell).join(","))
+    .join("\n");
   download(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }), safeFilename(name) + ".csv");
 }
 
 export type ParsedSheet = { rows: number; cols: number; cells: { cell: string; value: string }[] };
 
+function formatCellValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  return String(value);
+}
+
 export async function parseSheetFile(file: File): Promise<ParsedSheet> {
-  const data = await file.arrayBuffer();
-  const book = XLSX.read(data, { type: "array" });
-  const first = book.Sheets[book.SheetNames[0]];
-  if (!first) throw new Error("文件里没有工作表。");
-  const aoa = XLSX.utils.sheet_to_json(first, { header: 1, raw: false, defval: "" }) as unknown[][];
+  const lowerName = (file.name || "").toLowerCase();
+  if (lowerName.endsWith(".xls")) {
+    throw new Error("暂不支持旧版 .xls 格式，请先在 Excel 或 WPS 中另存为 .xlsx 或 .csv 后导入。");
+  }
+  const isCsv = lowerName.endsWith(".csv") || (file.type || "").toLowerCase().includes("csv");
+  const aoa: unknown[][] = isCsv
+    ? parseCsvMatrix(await file.text(), 200, 26)
+    : await readSheet(file);
+  if (!aoa.length) throw new Error("文件里没有可读取的表格数据。");
+
   const cells: { cell: string; value: string }[] = [];
   let maxCol = 0;
   aoa.forEach((row, rowIndex) => {
-    if (rowIndex >= 200) return;
+    if (rowIndex >= 200 || !Array.isArray(row)) return;
     row.forEach((value, colIndex) => {
       if (colIndex >= 26) return;
-      const text = value === null || value === undefined ? "" : String(value);
+      const text = formatCellValue(value);
       if (!text) return;
       cells.push({ cell: cellName(colIndex, rowIndex), value: text.slice(0, 4000) });
       maxCol = Math.max(maxCol, colIndex + 1);

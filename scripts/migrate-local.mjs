@@ -2,12 +2,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { listMigrationFiles } from "./deploy-cloudflare.mjs";
+import { parseWranglerJsonRows, runIdempotentMigrations } from "./d1-migrations.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const wrangler = join(root, "node_modules", "wrangler", "bin", "wrangler.js");
 const sitesEnv = "./scripts/sites-env.mjs";
 const config = join(root, "dist", "server", "wrangler.json");
+
 function readFlag(name) {
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i += 1) {
@@ -25,10 +26,7 @@ if (!existsSync(config)) {
   process.exit(1);
 }
 
-const files = listMigrationFiles(join(root, "drizzle"));
-for (const file of files) {
-  if (migrationStart && file.slice(0, 4) < migrationStart) continue;
-  console.log("应用本地迁移 " + file + " …");
+function runWrangler(extraArgs, capture = false) {
   const result = spawnSync(
     process.execPath,
     [
@@ -43,12 +41,26 @@ for (const file of files) {
       config,
       "--persist-to",
       persistTo,
-      "--file",
-      join("drizzle", file),
+      ...extraArgs,
     ],
-    { cwd: root, stdio: "inherit" },
+    { cwd: root, stdio: capture ? "pipe" : "inherit", encoding: "utf8" },
   );
   if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  if (result.status !== 0) {
+    if (capture) console.error((result.stderr || result.stdout || "").trim());
+    process.exit(result.status ?? 1);
+  }
+  return result.stdout || "";
 }
-console.log("本地 D1 数据库迁移已全部完成（共 " + files.length + " 个迁移文件）。");
+
+runIdempotentMigrations({
+  drizzleDir: join(root, "drizzle"),
+  migrationStart,
+  queryJson: (sql) => parseWranglerJsonRows(runWrangler(["--command", sql, "--json"], true)),
+  executeSql: (sql) => {
+    runWrangler(["--command", sql, "--json"], true);
+  },
+  executeFile: (_absPath, fileName) => {
+    runWrangler(["--file", join("drizzle", fileName)], false);
+  },
+});

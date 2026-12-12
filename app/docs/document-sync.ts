@@ -13,7 +13,7 @@ export async function apiRequest<T>(url:string,init:RequestInit={}) : Promise<T>
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
   try {
     const response=await fetch(url,{...init,cache:"no-store",signal:controller.signal,headers:{...(init.body?{"Content-Type":"application/json"}:{}),...init.headers}});
-    const data=await response.json() as {error?:string};
+    const data=(await response.json().catch(()=>({}))) as {error?:string};
     if(!response.ok)throw new SyncError(data.error||"操作未完成，请重试",response.status);
     return data as T;
   } finally {clearTimeout(timer);}
@@ -25,8 +25,9 @@ export class DocumentSync {
   private cursor=0; private active=false; private sending=false; private reading=false; private prefix="";
   private timer:ReturnType<typeof setTimeout>|undefined; private flushTimer:ReturnType<typeof setTimeout>|undefined;
   private heartbeat=0; private clientId=""; private storageWarning="";
-  private selection:{from:number;to:number}|null=null; private lastPresenceSent=0; private sendingPresence=false;
+  private selection:{from:number;to:number}|null=null; private lastPresenceSent=0; private sendingPresence=false; private realtimeOpen=false;
   constructor(readonly id:string,private emit:(state:SyncState)=>void){}
+  setRealtimeOpen(open:boolean){this.realtimeOpen=open;}
   private publish(patch:Partial<SyncState>={}) {
     this.state={...this.state,...patch,pending:this.pending.size};
     if(this.state.ready&&this.state.role==="viewer"&&this.pending.size){
@@ -34,8 +35,8 @@ export class DocumentSync {
     }
     if(this.active)this.emit(this.state);
   }
-  async start(){this.active=true;this.clientId=crypto.randomUUID();this.doc.on("update",this.changed);window.addEventListener("beforeunload",this.beforeUnload);window.addEventListener("online",this.online);await this.tick();}
-  stop(){this.active=false;clearTimeout(this.timer);clearTimeout(this.flushTimer);this.doc.off("update",this.changed);window.removeEventListener("beforeunload",this.beforeUnload);window.removeEventListener("online",this.online);}
+  async start(){this.active=true;this.clientId=crypto.randomUUID();this.doc.on("update",this.changed);window.addEventListener("beforeunload",this.beforeUnload);window.addEventListener("online",this.online);window.addEventListener("offline",this.offline);if(typeof document!=="undefined")document.addEventListener("visibilitychange",this.visibility);await this.tick();}
+  stop(){this.active=false;clearTimeout(this.timer);clearTimeout(this.flushTimer);this.doc.off("update",this.changed);window.removeEventListener("beforeunload",this.beforeUnload);window.removeEventListener("online",this.online);window.removeEventListener("offline",this.offline);if(typeof document!=="undefined")document.removeEventListener("visibilitychange",this.visibility);this.doc.destroy();}
   retry=()=>{clearTimeout(this.timer);void this.tick();};
   setSelection(from:number,to:number){
     if(!this.active||!this.state.ready)return;
@@ -54,6 +55,8 @@ export class DocumentSync {
     finally{this.sendingPresence=false;}
   }
   private online=()=>this.retry();
+  private offline=()=>{if(this.active)this.publish({connected:false,error:"当前网络已断开，未同步的修改会保留在本机；恢复联网后自动同步。",presence:[]});};
+  private visibility=()=>{if(this.active&&typeof document!=="undefined"&&!document.hidden)this.retry();};
   private beforeUnload=(event:BeforeUnloadEvent)=>{if(this.pending.size){event.preventDefault();event.returnValue="";}};
   private key(id:string){return this.prefix+id;}
   private remember(item:Pending){try{localStorage.setItem(this.key(item.updateId),JSON.stringify(item));return true;}catch{this.storageWarning="浏览器本地草稿空间不足，请保持页面打开，等待同步或导出文档。";return false;}}
@@ -140,6 +143,10 @@ export class DocumentSync {
       await this.pull();await this.flush();
       if(this.active&&Date.now()-this.heartbeat>5000){await this.sendPresence();}
     }catch(error){this.fail(error);}
-    if(this.active)this.timer=setTimeout(()=>void this.tick(),this.state.connected?1000:4000);
+    if(this.active){
+      const hidden=typeof document!=="undefined"&&document.hidden;
+      const delay=hidden?15_000:!this.state.connected?4_000:this.realtimeOpen?8_000:1_500;
+      this.timer=setTimeout(()=>void this.tick(),delay);
+    }
   }
 }

@@ -22,11 +22,16 @@ function makeSnippet(text: string, query: string): string {
   return (start > 0 ? "…" : "") + normalized.slice(start, end) + (end < normalized.length ? "…" : "");
 }
 
+const MAX_YJS_REPLAY_PAGES = 30;
+const MAX_YJS_REPLAY_DOCS_PER_SEARCH = 30;
+
 async function readStoredYjsText(db: D1Database, fileId: string): Promise<string> {
   const doc = new Y.Doc();
   let cursor = 0;
+  let pages = 0;
   try {
-    while (true) {
+    while (pages < MAX_YJS_REPLAY_PAGES) {
+      pages += 1;
       const rows = await db
         .prepare("SELECT seq, payload FROM document_updates WHERE file_id = ? AND seq > ? ORDER BY seq LIMIT 100")
         .bind(fileId, cursor)
@@ -96,6 +101,7 @@ export async function searchWorkspaceContent(db: D1Database, workspaceId: string
 
   const results: SearchHit[] = [];
 
+  let yjsReplays = 0;
   for (const row of documents.results) {
     let text = "";
     const versionIsFresh = Boolean(row.versionContent && row.versionCreatedAt && row.versionCreatedAt >= row.updatedAt);
@@ -106,10 +112,14 @@ export async function searchWorkspaceContent(db: D1Database, workspaceId: string
         text = "";
       }
     }
-    if (!text || !text.toLowerCase().includes(lowerQuery)) {
-      const liveText = await readStoredYjsText(db, row.id);
-      if (liveText) text = liveText;
-      else if (!text && row.versionContent) {
+    // 仅在缺失快照或快照落后于文件更新时间时回放 Yjs 增量，避免未命中搜索词触发全量 N+1 回放。
+    if (!versionIsFresh) {
+      if (yjsReplays < MAX_YJS_REPLAY_DOCS_PER_SEARCH) {
+        yjsReplays += 1;
+        const liveText = await readStoredYjsText(db, row.id);
+        if (liveText) text = liveText;
+      }
+      if (!text && row.versionContent) {
         try {
           text = versionText(JSON.parse(row.versionContent));
         } catch {

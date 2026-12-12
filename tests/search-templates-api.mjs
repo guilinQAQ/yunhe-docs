@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { registerCookieUser } from "./_api-auth.mjs";
 
-// 模板库与全文搜索（本地 dev + mock 登录）。
-const base = new URL(process.argv[2] || "http://127.0.0.1:5173").origin;
+// 模板库与全文搜索（使用真实注册会话 Cookie）。
+const base = new URL(process.argv[2] || "http://127.0.0.1:8787").origin;
 assert.ok(["127.0.0.1", "localhost"].includes(new URL(base).hostname), "Run only against a local server");
+const user = await registerCookieUser(base, { name: "搜索验收", email: `search_${Date.now()}_${randomUUID().slice(0, 8)}@example.test` });
 let checks = 0;
 const pass = name => console.log("PASS " + (++checks) + ": " + name);
-async function call(path, { method = "GET", data, cookie = "__sites_local_auth=1" } = {}) {
+async function call(path, { method = "GET", data, cookie = user.cookie } = {}) {
   const headers = { origin: base, cookie };
   let body;
   if (data !== undefined) { headers["content-type"] = "application/json"; body = JSON.stringify(data); }
@@ -44,7 +47,7 @@ try {
   expect(await call("/api/sheets/" + sheet.body.id + "/cells/A1", { method: "PUT", data: { value: "表格搜索专用锚点" } }), 200, "写入表格");
   const sheetSearch = await call("/api/search?q=" + encodeURIComponent("表格搜索专用锚点"));
   expect(sheetSearch, 200, "搜索表格");
-  assert.ok(sheetSearch.body.results.some(item => item.id === sheet.body.id && item.location === "A1"));
+  assert.ok(sheetSearch.body.results.some(item => item.id === sheet.body.id && item.location === "Sheet1 · A1"));
   pass("全文搜索能命中表格单元格并标注位置");
 
   const empty = await call("/api/search?q=");

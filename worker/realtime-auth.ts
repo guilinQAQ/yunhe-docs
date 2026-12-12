@@ -19,12 +19,13 @@ function cookieValue(header: string | null, name: string): string {
 }
 
 export type RealtimeRole = "owner" | "editor" | "viewer";
+export type RealtimePrincipal = { userId: string; role: RealtimeRole };
 
-export async function resolveRealtimeRole(
+export async function resolveRealtimePrincipal(
   request: Request,
   env: Cloudflare.Env,
   fileId: string,
-): Promise<RealtimeRole | null> {
+): Promise<RealtimePrincipal | null> {
   if (!env.DB) return null;
   let userId = "";
   const token = cookieValue(request.headers.get("cookie"), SESSION_COOKIE);
@@ -50,7 +51,16 @@ export async function resolveRealtimeRole(
   )
     .bind(userId, fileId)
     .first<{ role: RealtimeRole }>();
-  return row?.role ?? null;
+  return row ? { userId, role: row.role } : null;
+}
+
+export async function resolveRealtimeRole(
+  request: Request,
+  env: Cloudflare.Env,
+  fileId: string,
+): Promise<RealtimeRole | null> {
+  const principal = await resolveRealtimePrincipal(request, env, fileId);
+  return principal?.role ?? null;
 }
 
 export async function hasRealtimeAccess(request: Request, env: Cloudflare.Env, fileId: string): Promise<boolean> {

@@ -1,8 +1,9 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Copy, X } from "lucide-react";
 import { chartRangePoints } from "./sheet-charts";
 import { computePivotRows, type PivotAggregation, type PivotConfig } from "./sheet-pivot";
+import { useDialogTrap } from "../useDialogTrap";
 import "./sheet-pivot.css";
 
 function columnLabel(index: number) {
@@ -31,6 +32,8 @@ export default function SheetPivotPanel({
   onChange: (config: PivotConfig) => void;
   onClose: () => void;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
+  useDialogTrap(panelRef, onClose);
   const { headers, rows } = useMemo(() => {
     const { startCol, startRow, endCol, endRow } = chartRangePoints(range);
     if (!startCol || !startRow || endCol <= startCol || endRow <= startRow) {
@@ -89,7 +92,7 @@ export default function SheetPivotPanel({
 
   return (
     <div className="sheet-pivot-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="sheet-pivot-panel" role="dialog" aria-modal="true" aria-label="数据透视">
+      <section ref={panelRef} className="sheet-pivot-panel" role="dialog" aria-modal="true" aria-label="数据透视">
         <header>
           <div>
             <h2>数据透视</h2>

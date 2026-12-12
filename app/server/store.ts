@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { resolveObjectStore, type ObjectStore } from "./storage";
 import { isTrustedOrigin } from "./auth-guard";
-import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { getAuthenticatedUser } from "@/app/server/identity";
 
 export type Role = "owner" | "editor" | "viewer";
 export type Context = {
@@ -89,7 +89,7 @@ export function requireDb(): D1Database {
   return env.DB;
 }
 export async function context(fileId?: string): Promise<Context> {
-  const identity = await getChatGPTUser();
+  const identity = await getAuthenticatedUser();
   if (!identity) throw new HttpError(401, "请先登录云合账号，再访问你的协作空间。");
   const bucket = resolveObjectStore(env);
   if (!env.DB || !bucket) throw new HttpError(503, "存储服务正在准备，请稍后重试。");
@@ -97,13 +97,26 @@ export async function context(fileId?: string): Promise<Context> {
   const now = new Date().toISOString();
   const user = { id: identity.userId, name: identity.displayName, email: identity.email };
   const personalId = `ws_${(await hash(user.id)).slice(0, 32)}`;
-  await db.prepare("INSERT INTO users (id, name, email, active_workspace_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, email = excluded.email WHERE NOT EXISTS (SELECT 1 FROM user_credentials c WHERE c.user_id = users.id)")
-    .bind(user.id, user.name, user.email, personalId, now).run();
-  const results = await db.batch([
-    db.prepare("INSERT OR IGNORE INTO workspaces (id, name, created_at) VALUES (?, ?, ?)").bind(personalId, "我的协作空间", now),
-    db.prepare("INSERT OR IGNORE INTO memberships (workspace_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)").bind(personalId, user.id, now),
-  ]);
-  if (results[0].meta.changes > 0) await seedWorkspace(db, bucket, personalId, user.id, now);
+  // 读多写少：已初始化账号与个人空间时跳过无意义的 3 条 D1 写操作，降低高频轮询写放大。
+  const existing = await db
+    .prepare(
+      "SELECT u.name, u.email, c.user_id AS hasCred, m.workspace_id AS hasPersonal FROM users u LEFT JOIN user_credentials c ON c.user_id = u.id LEFT JOIN memberships m ON m.workspace_id = ? AND m.user_id = u.id WHERE u.id = ? LIMIT 1",
+    )
+    .bind(personalId, user.id)
+    .first<{ name: string; email: string; hasCred: string | null; hasPersonal: string | null }>();
+  if (!existing || !existing.hasPersonal) {
+    await db
+      .prepare("INSERT INTO users (id, name, email, active_workspace_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, email = excluded.email WHERE NOT EXISTS (SELECT 1 FROM user_credentials c WHERE c.user_id = users.id)")
+      .bind(user.id, user.name, user.email, personalId, now)
+      .run();
+    const results = await db.batch([
+      db.prepare("INSERT OR IGNORE INTO workspaces (id, name, created_at) VALUES (?, ?, ?)").bind(personalId, "我的协作空间", now),
+      db.prepare("INSERT OR IGNORE INTO memberships (workspace_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)").bind(personalId, user.id, now),
+    ]);
+    if (results[0].meta.changes > 0) await seedWorkspace(db, bucket, personalId, user.id, now);
+  } else if (!existing.hasCred && (existing.name !== user.name || existing.email !== user.email)) {
+    await db.prepare("UPDATE users SET name = ?, email = ? WHERE id = ?").bind(user.name, user.email, user.id).run();
+  }
   if (fileId !== undefined) {
     // A direct file link belongs to its own workspace, regardless of the space selected on the home page.
     // 文件级授权只做“提升”：空间里的查看者被单独授权某篇文档后，按编辑者处理。

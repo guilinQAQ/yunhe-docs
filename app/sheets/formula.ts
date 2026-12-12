@@ -27,11 +27,15 @@ function parseRef(text: string): string | null {
   return match[1].toUpperCase() + String(Number(match[2]));
 }
 
-function rangeCells(argument: string): string[] | null {
+const MAX_FORMULA_CELLS = 5_000;
+
+function rangeCells(argument: string, budget: { remaining: number }): string[] | null {
   const parts = argument.split(":");
   if (parts.length === 1) {
     const ref = parseRef(parts[0]);
-    return ref ? [ref] : null;
+    if (!ref) return null;
+    budget.remaining -= 1;
+    return budget.remaining >= 0 ? [ref] : null;
   }
   if (parts.length !== 2) return null;
   const start = parseRef(parts[0]);
@@ -44,6 +48,9 @@ function rangeCells(argument: string): string[] | null {
   const startRow = Number(startMatch[2]);
   const endRow = Number(endMatch[2]);
   if (startCol > endCol || startRow > endRow) return null;
+  const total = (endRow - startRow + 1) * (endCol - startCol + 1);
+  if (total > budget.remaining) return null;
+  budget.remaining -= total;
   const cells: string[] = [];
   for (let row = startRow; row <= endRow; row += 1) {
     for (let col = startCol; col <= endCol; col += 1) {
@@ -66,20 +73,40 @@ function numeric(value: string): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
-function resolveCell(cell: string, lookup: FormulaLookup, visiting: Set<string>): number | null {
-  if (visiting.has(cell)) return null;
+function resolveCell(
+  cell: string,
+  lookup: FormulaLookup,
+  visiting: Set<string>,
+  cache: Map<string, number | null>,
+  budget: { remaining: number },
+): number | null {
+  if (cache.has(cell)) return cache.get(cell) ?? null;
+  if (visiting.has(cell) || budget.remaining <= 0) return null;
   const raw = lookup(cell);
-  if (raw === undefined || raw.trim() === "") return null;
+  if (raw === undefined || raw.trim() === "") {
+    cache.set(cell, null);
+    return null;
+  }
   if (raw.trim().startsWith("=")) {
     visiting.add(cell);
-    const result = evaluateFormula(raw, lookup, visiting);
+    const result = evaluateFormula(raw, lookup, visiting, cache, budget);
     visiting.delete(cell);
-    return result === null || Number.isNaN(result) ? null : result;
+    const normalized = result === null || Number.isNaN(result) ? null : result;
+    if (budget.remaining > 0) cache.set(cell, normalized);
+    return normalized;
   }
-  return numeric(raw);
+  const value = numeric(raw);
+  cache.set(cell, value);
+  return value;
 }
 
-function evaluateFormula(raw: string, lookup: FormulaLookup, visiting: Set<string>): number | null {
+function evaluateFormula(
+  raw: string,
+  lookup: FormulaLookup,
+  visiting: Set<string>,
+  cache: Map<string, number | null>,
+  budget: { remaining: number },
+): number | null {
   const match = FORMULA.exec(raw);
   if (!match) return null;
   const name = match[1].toUpperCase();
@@ -88,22 +115,43 @@ function evaluateFormula(raw: string, lookup: FormulaLookup, visiting: Set<strin
   if (!argumentText) return null;
   const refs: string[] = [];
   for (const argument of argumentText.split(",")) {
-    const cells = rangeCells(argument.trim());
+    const cells = rangeCells(argument.trim(), budget);
     if (!cells) return null;
-    refs.push(...cells);
+    for (const ref of cells) refs.push(ref);
   }
   const numbers: number[] = [];
   for (const cell of refs) {
-    const value = resolveCell(cell, lookup, visiting);
+    const value = resolveCell(cell, lookup, visiting, cache, budget);
     if (value !== null) numbers.push(value);
   }
   switch (name) {
-    case "SUM": return numbers.reduce((sum, value) => sum + value, 0);
-    case "AVERAGE": return numbers.length ? numbers.reduce((sum, value) => sum + value, 0) / numbers.length : Number.NaN;
-    case "MAX": return numbers.length ? Math.max(...numbers) : 0;
-    case "MIN": return numbers.length ? Math.min(...numbers) : 0;
-    case "COUNT": return numbers.length;
-    default: return null;
+    case "SUM": {
+      let sum = 0;
+      for (const value of numbers) sum += value;
+      return sum;
+    }
+    case "AVERAGE": {
+      if (!numbers.length) return Number.NaN;
+      let sum = 0;
+      for (const value of numbers) sum += value;
+      return sum / numbers.length;
+    }
+    case "MAX": {
+      if (!numbers.length) return 0;
+      let best = numbers[0];
+      for (let i = 1; i < numbers.length; i += 1) if (numbers[i] > best) best = numbers[i];
+      return best;
+    }
+    case "MIN": {
+      if (!numbers.length) return 0;
+      let best = numbers[0];
+      for (let i = 1; i < numbers.length; i += 1) if (numbers[i] < best) best = numbers[i];
+      return best;
+    }
+    case "COUNT":
+      return numbers.length;
+    default:
+      return null;
   }
 }
 
@@ -115,10 +163,15 @@ export function formatNumber(value: number): string {
 }
 
 /** 只读展示值：普通文本原样显示；合法公式显示计算结果；非法公式显示原文本。 */
-export function displayValue(cell: string, raw: string, lookup: FormulaLookup): string {
+export function displayValue(
+  cell: string,
+  raw: string,
+  lookup: FormulaLookup,
+  cache: Map<string, number | null> = new Map(),
+): string {
   if (!raw.startsWith("=")) return raw;
   const visiting = new Set<string>([cell]);
-  const result = evaluateFormula(raw, lookup, visiting);
+  const result = evaluateFormula(raw, lookup, visiting, cache, { remaining: MAX_FORMULA_CELLS });
   if (result === null) return raw;
   if (Number.isNaN(result)) return "#DIV/0!";
   return formatNumber(result);

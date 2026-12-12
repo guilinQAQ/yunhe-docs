@@ -1,9 +1,10 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { BarChart3, LineChart as LineChartIcon, PieChart as PieChartIcon, Plus, Trash2, X } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { chartRangePoints, type SheetChart, type SheetChartType } from "./sheet-charts";
 import { parseNumericDisplay } from "./sheet-pivot";
+import { useDialogTrap } from "../useDialogTrap";
 import "./sheet-charts.css";
 
 const COLORS = ["#4f8f76", "#6b8fc4", "#d0a85c", "#b35a45", "#8c74b5", "#4f9b9b"];
@@ -78,11 +79,13 @@ export default function SheetChartsPanel({
   onClose: () => void;
   onSave: (charts: SheetChart[]) => Promise<void>;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
+  useDialogTrap(panelRef, onClose);
   const initial = charts[0] && !range.includes(":") ? charts[0] : null;
   const [list, setList] = useState<SheetChart[]>(charts);
   const [draftRange, setDraftRange] = useState(initial?.range ?? range);
   const [type, setType] = useState<SheetChartType>(initial?.type ?? "bar");
-  const [title, setTitle] = useState(initial?.title ?? "销售趋势");
+  const [title, setTitle] = useState(initial?.title ?? "新建图表");
   const [previewId, setPreviewId] = useState(initial?.id ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -121,7 +124,7 @@ export default function SheetChartsPanel({
 
   return (
     <div className="sheet-charts-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="sheet-charts-panel" role="dialog" aria-modal="true" aria-label="图表">
+      <section ref={panelRef} className="sheet-charts-panel" role="dialog" aria-modal="true" aria-label="图表">
         <header>
           <div>
             <h2>图表</h2>
@@ -151,7 +154,7 @@ export default function SheetChartsPanel({
               className="sheet-chart-use-current"
               onClick={() => {
                 setDraftRange(range);
-                setTitle("销售趋势");
+                setTitle("新建图表");
                 setPreviewId("");
               }}
             >
@@ -214,36 +217,27 @@ export default function SheetChartsPanel({
           </div>
           {list.length ? (
             list.map((chart) => (
-              <button
-                type="button"
-                key={chart.id}
-                className={"sheet-chart-item" + (chart.id === previewId ? " active" : "")}
-                onClick={() => preview(chart)}
-              >
-                {chart.type === "bar" ? <BarChart3 size={15} /> : chart.type === "line" ? <LineChartIcon size={15} /> : <PieChartIcon size={15} />}
-                <span>{chart.title}</span>
-                <small>{chart.range}</small>
+              <div key={chart.id} className={"sheet-chart-item-row" + (chart.id === previewId ? " active" : "")}>
+                <button
+                  type="button"
+                  className={"sheet-chart-item" + (chart.id === previewId ? " active" : "")}
+                  onClick={() => preview(chart)}
+                >
+                  {chart.type === "bar" ? <BarChart3 size={15} /> : chart.type === "line" ? <LineChartIcon size={15} /> : <PieChartIcon size={15} />}
+                  <span>{chart.title}</span>
+                  <small>{chart.range}</small>
+                </button>
                 {canEdit && (
-                  <span
+                  <button
+                    type="button"
                     className="sheet-chart-delete"
-                    role="button"
-                    tabIndex={0}
                     aria-label={"删除图表 " + chart.title}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setList((previous) => previous.filter((item) => item.id !== chart.id));
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.stopPropagation();
-                        setList((previous) => previous.filter((item) => item.id !== chart.id));
-                      }
-                    }}
+                    onClick={() => setList((previous) => previous.filter((item) => item.id !== chart.id))}
                   >
                     <Trash2 size={13} />
-                  </span>
+                  </button>
                 )}
-              </button>
+              </div>
             ))
           ) : (
             <p className="sheet-chart-empty-line">还没有图表，选择数据区域后点“添加图表”。</p>

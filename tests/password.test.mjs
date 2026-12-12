@@ -1,15 +1,5 @@
-
 import assert from "node:assert/strict";
-import { readFile, writeFile, unlink } from "node:fs/promises";
-import ts from "typescript";
-
-// 密码哈希与校验：纯函数，不需要浏览器或服务。
-const temporaryModule = new URL('./.tmp-password-' + crypto.randomUUID() + '.mjs', import.meta.url);
-const source = await readFile(new URL("../app/server/password.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-await writeFile(temporaryModule, compiled);
-const { hashPassword, verifyPassword, validatePassword, randomToken, randomSalt } = await import(temporaryModule.href);
-await unlink(temporaryModule);
+import { hashPassword, verifyPassword, dummyVerifyPassword, validatePassword, randomToken, randomSalt } from "../app/server/password.ts";
 
 let passed = 0;
 async function check(name, run) {
@@ -56,10 +46,13 @@ await check("密码长度校验：至少 8 位，最多 128 位", () => {
   assert.throws(() => validatePassword("x".repeat(129)), /不能超过 128 个字符/);
 });
 
-await check("空参数校验不会抛异常", async () => {
+await check("空参数、损坏 Base64、非法迭代次数均安全返回 false，且 dummyVerifyPassword 不抛异常", async () => {
   assert.equal(await verifyPassword("", "", ""), false);
   assert.equal(await verifyPassword("password", "", "hash"), false);
   assert.equal(await verifyPassword(undefined, "salt", "hash"), false);
+  assert.equal(await verifyPassword("password", "!!!not-base64!!!", "pbkdf2_100000_***"), false);
+  assert.equal(await verifyPassword("password", randomSalt(), "pbkdf2_999999999_AAAA"), false);
+  await dummyVerifyPassword("any-password-for-timing-equalization");
 });
 
 console.log("\n密码与会话基础函数测试全部通过：" + passed + " 组");

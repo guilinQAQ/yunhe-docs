@@ -14,11 +14,18 @@ async function call(path, { method = "GET", cookie, data } = {}) {
   if (cookie) headers.cookie = cookie;
   let body;
   if (data !== undefined) { headers["content-type"] = "application/json"; body = JSON.stringify(data); }
-  const response = await fetch(base + path, { method, headers, body, redirect: "manual" });
-  const text = await response.text();
-  let parsed = text; try { parsed = JSON.parse(text); } catch {}
-  const setCookies = response.headers.getSetCookie ? response.headers.getSetCookie() : [];
-  return { status: response.status, body: parsed, cookie: setCookies.map(v => v.split(";")[0]).find(v => v.startsWith("yunhe_session=")) || "" };
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    const response = await fetch(base + path, { method, headers, body, redirect: "manual" });
+    const text = await response.text();
+    if (response.status === 503 && /worker restarted/i.test(text) && attempt < 4) {
+      await new Promise(r => setTimeout(r, 350 * attempt));
+      continue;
+    }
+    let parsed = text; try { parsed = JSON.parse(text); } catch {}
+    const setCookies = response.headers.getSetCookie ? response.headers.getSetCookie() : [];
+    return { status: response.status, body: parsed, cookie: setCookies.map(v => v.split(";")[0]).find(v => v.startsWith("yunhe_session=")) || "" };
+  }
+  throw new Error("call failed after retries: " + method + " " + path);
 }
 const expect = (result, status, label) => assert.equal(result.status, status, label + ": got " + result.status + " " + String(result.body).slice(0, 200));
 async function register(tag) {

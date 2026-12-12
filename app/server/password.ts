@@ -41,16 +41,31 @@ export async function hashPassword(password: string): Promise<{ salt: string; ha
   return { salt, hash: DEFAULT_ITERATIONS + "$" + await derivePasswordHash(password, salt, DEFAULT_ITERATIONS) };
 }
 
+const DUMMY_SALT = "AAAAAAAAAAAAAAAAAAAAAA==";
+
+export async function dummyVerifyPassword(password: string): Promise<void> {
+  try {
+    await derivePasswordHash(password || "dummy-password", DUMMY_SALT, DEFAULT_ITERATIONS);
+  } catch {
+    // ignore
+  }
+}
+
 export async function verifyPassword(password: string, salt: string, expected: string): Promise<boolean> {
   if (typeof password !== "string" || !password || typeof salt !== "string" || !salt || typeof expected !== "string" || !expected) return false;
   const match = HASH_PREFIX.exec(expected);
   const iterations = match ? Number(match[1]) : LEGACY_ITERATIONS;
   const target = match ? match[2] : expected;
-  const actual = await derivePasswordHash(password, salt, iterations);
-  if (actual.length !== target.length) return false;
-  let difference = 0;
-  for (let index = 0; index < actual.length; index += 1) difference |= actual.charCodeAt(index) ^ target.charCodeAt(index);
-  return difference === 0;
+  if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 500_000) return false;
+  try {
+    const actual = await derivePasswordHash(password, salt, iterations);
+    if (actual.length !== target.length) return false;
+    let difference = 0;
+    for (let index = 0; index < actual.length; index += 1) difference |= actual.charCodeAt(index) ^ target.charCodeAt(index);
+    return difference === 0;
+  } catch {
+    return false;
+  }
 }
 
 export function validatePassword(value: unknown): string {

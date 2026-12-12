@@ -7,7 +7,7 @@ export const users = sqliteTable("users", {
   email: text("email").notNull(),
   activeWorkspaceId: text("active_workspace_id"),
   createdAt: text("created_at").notNull(),
-});
+}, (t) => [uniqueIndex("users_email_lower_idx").on(sql`lower(${t.email})`)]);
 
 export const workspaces = sqliteTable("workspaces", {
   id: text("id").primaryKey(),
@@ -37,7 +37,12 @@ export const files = sqliteTable("files", {
   version: integer("version").notNull().default(1),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
-}, (t) => [index("files_workspace_idx").on(t.workspaceId), index("files_parent_idx").on(t.parentId), uniqueIndex("files_active_name_idx").on(t.workspaceId, sql`coalesce(${t.parentId}, '')`, sql`${t.name} COLLATE NOCASE`).where(sql`${t.trashed} = 0`)]);
+}, (t) => [
+  index("files_workspace_idx").on(t.workspaceId),
+  index("files_parent_idx").on(t.parentId),
+  index("files_workspace_trashed_updated_idx").on(t.workspaceId, t.trashed, t.updatedAt),
+  uniqueIndex("files_active_name_idx").on(t.workspaceId, sql`coalesce(${t.parentId}, '')`, sql`${t.name} COLLATE NOCASE`).where(sql`${t.trashed} = 0`),
+]);
 
 export const stars = sqliteTable("stars", {
   fileId: text("file_id").notNull().references(() => files.id, { onDelete: "cascade" }),
@@ -117,7 +122,12 @@ export const notifications = sqliteTable("notifications", {
   preview: text("preview").notNull(),
   readAt: text("read_at"),
   createdAt: text("created_at").notNull(),
-}, (t) => [index("notifications_user_idx").on(t.userId, t.createdAt)]);
+}, (t) => [
+  index("notifications_user_idx").on(t.userId, t.createdAt),
+  index("notifications_file_idx").on(t.fileId),
+  index("notifications_comment_idx").on(t.commentId),
+  index("notifications_user_unread_idx").on(t.userId, t.readAt),
+]);
 
 export const shareLinks = sqliteTable("share_links", {
   tokenHash: text("token_hash").primaryKey(),
@@ -217,9 +227,20 @@ export const pdfJobs = sqliteTable("pdf_jobs", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
   expiresAt: text("expires_at").notNull(),
-}, (t) => [index("pdf_jobs_user_idx").on(t.userId, t.createdAt), index("pdf_jobs_status_idx").on(t.status, t.notBefore)]);
+}, (t) => [
+  index("pdf_jobs_user_idx").on(t.userId, t.createdAt),
+  index("pdf_jobs_status_idx").on(t.status, t.notBefore),
+  index("pdf_jobs_file_idx").on(t.fileId),
+  index("pdf_jobs_expires_idx").on(t.expiresAt),
+]);
 
 export const pdfWorkerLock = sqliteTable("pdf_worker_lock", {
   id: text("id").primaryKey(),
   expiresAt: text("expires_at").notNull(),
 });
+
+export const rateLimits = sqliteTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(0),
+  resetAt: integer("reset_at").notNull(),
+}, (t) => [index("rate_limits_reset_idx").on(t.resetAt)]);

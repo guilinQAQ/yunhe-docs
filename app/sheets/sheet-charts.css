@@ -16,11 +16,13 @@
 .sheet-chart-empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#a1b0a5;font-size:11px}
 .sheet-chart-list{border-top:1px solid #edf2ee;padding-top:9px;max-height:150px;overflow:auto}
 .sheet-chart-list-head{display:flex;justify-content:space-between;font-size:10.5px;color:#84958a;padding:0 4px 5px}
-.sheet-chart-item{display:flex;align-items:center;gap:7px;width:100%;min-height:30px;padding:4px 7px;border-radius:6px;color:#5e7365;font-size:11.5px;text-align:left}
-.sheet-chart-item:hover,.sheet-chart-item.active{background:#f2faf5;color:#2b7255}
+.sheet-chart-item-row{display:flex;align-items:center;gap:4px;border-radius:6px}
+.sheet-chart-item-row:hover,.sheet-chart-item-row.active{background:#f2faf5}
+.sheet-chart-item{display:flex;align-items:center;gap:7px;flex:1;min-width:0;min-height:30px;padding:4px 7px;border-radius:6px;color:#5e7365;font-size:11.5px;text-align:left}
+.sheet-chart-item:hover,.sheet-chart-item.active{color:#2b7255}
 .sheet-chart-item>span:nth-child(2){flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sheet-chart-item small{font-size:10px;color:#9aaba0;white-space:nowrap}
-.sheet-chart-delete{display:grid;place-items:center;width:24px;height:24px;border-radius:5px;color:#a2b0a6}
+.sheet-chart-delete{display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:5px;color:#a2b0a6}
 .sheet-chart-delete:hover{background:#fbefeb;color:#b26350}
 .sheet-chart-empty-line{margin:6px 0;font-size:11px;color:#9cac9f}
 .sheet-chart-error{margin:6px 0;padding:7px 9px;border-radius:6px;background:#fdf2ef;color:#a66250;font-size:11px}

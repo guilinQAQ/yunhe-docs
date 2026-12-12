@@ -10,19 +10,33 @@ export function buildPdfHeaderTemplate(title?: string): string {
   return '<div style="font-size:8px;color:#888;width:100%;text-align:center;">' + safeTitle + "</div>";
 }
 
+export function isAllowedPdfSubresourceUrl(url: string): boolean {
+  const lower = url.trim().toLowerCase();
+  return lower.startsWith("data:") || lower.startsWith("about:");
+}
+
 export async function renderPdf(
   env: Cloudflare.Env,
   html: string,
   options: { landscape?: boolean; title?: string; maxAttempts?: number } = {},
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (!env.BROWSER) throw new HttpError(503, "当前环境未启用服务端 PDF 渲染，请使用浏览器打印。");
-  const maxAttempts = Math.max(1, Math.min(3, options.maxAttempts ?? 3));
+  const maxAttempts = Math.max(1, Math.min(3, options.maxAttempts ?? 1));
   let lastError: unknown = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     let browser: Awaited<ReturnType<typeof puppeteer.launch>> | null = null;
     try {
       browser = await puppeteer.launch(env.BROWSER);
       const page = await browser.newPage();
+      await page.setJavaScriptEnabled(false);
+      await page.setRequestInterception(true);
+      page.on("request", (req) => {
+        if (isAllowedPdfSubresourceUrl(req.url())) {
+          void req.continue().catch(() => undefined);
+        } else {
+          void req.abort("blockedbyclient").catch(() => undefined);
+        }
+      });
       await page.setContent(html, { waitUntil: "load", timeout: 30_000 });
       await page.emulateMediaType("print");
       const pdf = await page.pdf({

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { randomUUID } from "node:crypto";
+import { registerCookieUser } from "./_api-auth.mjs";
 
-// 历史版本 API：针对本地生产 Worker 执行，使用模拟的 Sites 身份头。
+// 历史版本 API：针对本地生产 Worker 执行，使用真实注册会话 Cookie。
 // 用法：node tests/document-versions-api.mjs http://127.0.0.1:<worker-port>
 const address = new URL(process.argv[2] || process.env.DOCS_TEST_BASE_URL || "http://127.0.0.1:8787");
 assert.equal(address.protocol, "http:", "Use a local HTTP Worker");
@@ -11,8 +12,9 @@ assert.equal(address.pathname, "/", "Base URL must not contain a path");
 assert.ok(!address.username && !address.password && !address.search && !address.hash, "Use an unadorned local URL");
 const base = address.origin;
 const run = "versions_qa_" + Date.now() + "_" + randomUUID().slice(0, 8);
-const person = name => ({ id: run + "_" + name, email: run + "_" + name + "@example.test" });
-const alice = person("alice"), viewer = person("viewer"), outsider = person("outsider");
+const alice = await registerCookieUser(base, { name: "Alice", email: run + "_alice@example.test" });
+const viewer = await registerCookieUser(base, { name: "Viewer", email: run + "_viewer@example.test" });
+const outsider = await registerCookieUser(base, { name: "Outsider", email: run + "_outsider@example.test" });
 let checks = 0;
 const pass = name => console.log("PASS " + (++checks) + ": " + name);
 
@@ -31,7 +33,7 @@ async function send(user, path, options, attempt) {
 async function sendOnce(user, path, { method = "GET", data, origin = base, headers = {}, expected = 200 } = {}) {
   const h = new Headers(headers);
   h.set("connection", "close");
-  if (user) { h.set("oai-authenticated-user-id", user.id); h.set("oai-authenticated-user-email", user.email); }
+  if (user) { h.set("cookie", user.cookie); }
   if (method !== "GET" && origin) h.set("origin", origin);
   if (data !== undefined) h.set("content-type", "application/json");
   const payload = data !== undefined ? Buffer.from(JSON.stringify(data)) : undefined;

@@ -1,7 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
+import {
+  listMigrationFiles as listD1MigrationFiles,
+  parseWranglerJsonRows,
+  runIdempotentMigrations,
+} from "./d1-migrations.mjs";
 
 // 一键部署到 Cloudflare Workers（D1 + R2/KV + Durable Objects + Browser Rendering）。
 // 前置条件：已在本机执行过 wrangler login（或用 CLOUDFLARE_API_TOKEN 环境变量）。用法：node scripts/deploy-cloudflare.mjs
@@ -19,9 +24,7 @@ function readExistingWorkerName() {
 }
 
 export function listMigrationFiles(drizzleDir = join(root, "drizzle")) {
-  return readdirSync(drizzleDir)
-    .filter((file) => /^\d{4}_.+\.sql$/i.test(file))
-    .sort((a, b) => a.localeCompare(b));
+  return listD1MigrationFiles(drizzleDir);
 }
 
 export function buildDeployConfig({ workerName, d1Name, d1Id, storage }) {
@@ -172,12 +175,20 @@ function writeConfig(d1Id, storage) {
 }
 
 function migrate() {
-  const files = listMigrationFiles();
-  for (const file of files) {
-    if (migrationStart && file.slice(0, 4) < migrationStart) continue;
-    console.log("应用远程迁移 " + file);
-    runWithRetry(["d1", "execute", d1Name, "--remote", "--config", configPath, "--file", join("drizzle", file), "--yes"]);
-  }
+  runIdempotentMigrations({
+    drizzleDir: join(root, "drizzle"),
+    migrationStart,
+    queryJson: (sql) =>
+      parseWranglerJsonRows(
+        runWithRetry(["d1", "execute", d1Name, "--remote", "--config", configPath, "--command", sql, "--json", "--yes"]),
+      ),
+    executeSql: (sql) => {
+      runWithRetry(["d1", "execute", d1Name, "--remote", "--config", configPath, "--command", sql, "--json", "--yes"]);
+    },
+    executeFile: (_absPath, fileName) => {
+      runWithRetry(["d1", "execute", d1Name, "--remote", "--config", configPath, "--file", join("drizzle", fileName), "--yes"]);
+    },
+  });
 }
 
 function main() {
@@ -196,7 +207,7 @@ function main() {
   console.log(deployed);
   const urlMatch = deployed.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/i);
   console.log("\n部署完成，固定地址：" + (urlMatch ? urlMatch[0] : "请在 Cloudflare 控制台查看 workers.dev 地址"));
-  console.log("以后改了代码重新部署：先 build，再运行本脚本，并设置 YUNHE_SKIP_MIGRATIONS=1 跳过已有迁移。");
+  console.log("以后改了代码重新部署：先 build，再运行本脚本即可（迁移会自动基于 schema_migrations 幂等跳过已应用版本）。");
 }
 
 const isMain = Boolean(process.argv[1]) && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1]);

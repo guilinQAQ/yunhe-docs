@@ -6,26 +6,16 @@ import {Code,FileCode,FileDown,FileText,Printer,X} from "lucide-react";
 import {createDocumentHtml,createDocumentMarkdown,exportFileName} from "./document-export";
 import "./export.css";
 import {downloadPdfJob} from "../pdf-client";
+import {useDialogTrap} from "../useDialogTrap";
 
 export default function ExportDialog({editor,id,title,pending,onClose}:{editor:Editor|null;id:string;title:string;pending:number;onClose:()=>void}) {
   const panel=useRef<HTMLElement>(null);
+  const pdfAbort=useRef<AbortController|null>(null);
   const [busy,setBusy]=useState<"html"|"word"|"md"|"pdf"|null>(null);
+  const [status,setStatus]=useState("");
   const [error,setError]=useState("");
-  useEffect(()=>{
-    const previous=document.activeElement as HTMLElement|null;
-    panel.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const key=(event:KeyboardEvent)=>{
-      if(event.key==="Escape"){event.preventDefault();onClose();}
-      if(event.key==="Tab"){
-        const buttons=panel.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
-        if(!buttons?.length)return;
-        if(event.shiftKey&&document.activeElement===buttons[0]){event.preventDefault();buttons[buttons.length-1].focus();}
-        else if(!event.shiftKey&&document.activeElement===buttons[buttons.length-1]){event.preventDefault();buttons[0].focus();}
-      }
-    };
-    window.addEventListener("keydown",key);
-    return()=>{window.removeEventListener("keydown",key);previous?.focus();};
-  },[onClose]);
+  useDialogTrap(panel,onClose);
+  useEffect(()=>()=>{pdfAbort.current?.abort();},[]);
   async function inlineImages(document:JSONContent):Promise<JSONContent> {
     const cache=new Map<string,string>();
     let total=0;
@@ -98,19 +88,27 @@ export default function ExportDialog({editor,id,title,pending,onClose}:{editor:E
     }
   }
   async function downloadPdf(){
-    setError("");setBusy("pdf");
+    pdfAbort.current?.abort();
+    const controller=new AbortController();
+    pdfAbort.current=controller;
+    setError("");setStatus("正在创建 PDF 任务…");setBusy("pdf");
     try{
-      const blob=await downloadPdfJob("document",id,null,(text)=>{setError(text);});
+      const blob=await downloadPdfJob("document",id,null,(text)=>{setStatus(text);},controller.signal);
       saveBlob(blob,exportFileName(title,"pdf"));
       onClose();
-    }catch(caught){setError(caught instanceof Error?caught.message:"PDF 生成失败，请稍后重试。");}
-    finally{setBusy(null);}
+    }catch(caught){
+      if(caught instanceof DOMException&&caught.name==="AbortError")return;
+      setStatus("");
+      setError(caught instanceof Error?caught.message:"PDF 生成失败，请稍后重试。");
+    }
+    finally{setBusy(null);setStatus("");}
   }
   const disabled=!editor||busy!==null;
   return <div className="doc-modal-overlay" onClick={e=>{if(e.target===e.currentTarget)onClose();}}><section ref={panel} className="doc-export-modal" role="dialog" aria-modal="true" aria-label="导出文档">
     <header><h2>导出文档</h2><button onClick={onClose} aria-label="关闭导出"><X size={20}/></button></header>
     <p>将「{title}」保存为本地副本。</p>
     {pending>0&&<div className="export-draft-note">包含当前窗口中尚未同步的修改，可作为草稿备份。</div>}
+    {status&&!error&&<div className="export-status" role="status" aria-live="polite">{status}</div>}
     {error&&<div className="export-error" role="alert">{error}</div>}
     <button className="export-choice" disabled={disabled} onClick={()=>download("html")}><Code size={23}/><span><strong>网页文档（HTML）</strong><small>{busy==="html"?"正在把图片打包进文件…":"保留标题、列表、链接、图片和文字格式，浏览器可直接打开"}</small></span></button>
     <button className="export-choice" disabled={disabled} onClick={()=>download("word")}><FileDown size={23}/><span><strong>Word 文档（.docx）</strong><small>{busy==="word"?"正在排版 Word…":"保留标题、列表、图片和文字格式，可用 Word 或 WPS 打开"}</small></span></button>

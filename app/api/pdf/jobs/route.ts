@@ -24,12 +24,19 @@ export async function POST(request: Request) {
       const pages = await ensurePages(ctx.db, fileId, meta.cols, meta.rows);
       pageId = pickPage(pages, typeof input.pageId === "string" ? input.pageId : null).id;
     }
+    const activeCount = await ctx.db
+      .prepare("SELECT count(*) AS total FROM pdf_jobs WHERE user_id = ? AND status IN ('queued', 'processing') AND expires_at > ?")
+      .bind(ctx.user.id, new Date().toISOString())
+      .first<{ total: number }>();
+    if (Number(activeCount?.total || 0) >= 5) {
+      throw new HttpError(429, "当前正在排队的 PDF 任务过多，请等待完成后再导出。");
+    }
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     await ctx.db.prepare("INSERT INTO pdf_jobs (id, user_id, workspace_id, file_id, kind, page_id, status, attempts, not_before, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?)")
       .bind(id, ctx.user.id, ctx.workspace.id, fileId, kind, pageId, now, now, now, expires).run();
     await cleanupPdfJobs(ctx.db);
-    return json({ job: { id, status: "queued", kind, fileId, pageId, attempts: 0, error: null, downloadUrl: "/api/pdf/jobs/" + id + "/download" } }, 202);
+    return json({ job: { id, status: "queued", kind, fileId, pageId, attempts: 0, error: null, downloadUrl: null, createdAt: now, updatedAt: now } }, 202);
   });
 }

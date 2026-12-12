@@ -29,8 +29,8 @@ export function sessionCookie(token: string, maxAge = SESSION_TTL_SECONDS, secur
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
-export function clearSessionCookie(name = SESSION_COOKIE): string {
-  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+export function clearSessionCookie(name = SESSION_COOKIE, secure = false): string {
+  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`;
 }
 
 export async function createSession(db: D1Database, userId: string, secure = false): Promise<{ token: string; expiresAt: string; cookie: string }> {

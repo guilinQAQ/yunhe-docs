@@ -1,0 +1,67 @@
+{
+  // 示例部署配置模板：实际部署时由 scripts/deploy-cloudflare.mjs 自动生成未入库的 .cloudflare-deploy.jsonc
+  "name": "docs",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-05-15",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "no_bundle": true,
+  "rules": [
+    {
+      "type": "ESModule",
+      "globs": [
+        "**/*.js",
+        "**/*.mjs"
+      ]
+    }
+  ],
+  "assets": {
+    "directory": "dist/client"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "yunhe-docs-db",
+      "database_id": "00000000-0000-4000-8000-000000000000"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  },
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "yunhe-docs-files"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "REALTIME",
+        "class_name": "RealtimeHub"
+      },
+      {
+        "name": "PDF_QUEUE",
+        "class_name": "PdfQueue"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "realtime-v1",
+      "new_sqlite_classes": [
+        "RealtimeHub"
+      ]
+    },
+    {
+      "tag": "pdf-queue-v1",
+      "new_sqlite_classes": [
+        "PdfQueue"
+      ]
+    }
+  ],
+  "browser": {
+    "binding": "BROWSER"
+  }
+}

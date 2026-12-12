@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
+import { registerCookieUser } from "./_api-auth.mjs";
 
-// Use the local built Worker, whose identity headers simulate Sites dispatch.
-// The Vite preview intentionally strips these headers and is not a test target.
+// 本地构建 Worker 协作集成测试：通过真实邮箱注册获取 HttpOnly 会话 Cookie。
 // Usage: node tests/document-collaboration.mjs http://127.0.0.1:<worker-port>
 const address = new URL(process.argv[2] || process.env.DOCS_TEST_BASE_URL || "http://127.0.0.1:8787");
 assert.equal(address.protocol, "http:", "Use a local HTTP Worker");
@@ -13,8 +13,10 @@ assert.equal(address.pathname, "/", "Base URL must not contain a path");
 assert.ok(!address.username && !address.password && !address.search && !address.hash, "Use an unadorned local URL");
 const base = address.origin;
 const run = `docs_qa_${Date.now()}_${randomUUID().slice(0, 8)}`;
-const person = name => ({ id: `${run}_${name}`, email: `${run}_${name}@example.test` });
-const alice = person("alice"), bob = person("bob"), viewer = person("viewer"), outsider = person("outsider");
+const alice = await registerCookieUser(base, { name: "Alice", email: `${run}_alice@example.test` });
+const bob = await registerCookieUser(base, { name: "Bob", email: `${run}_bob@example.test` });
+const viewer = await registerCookieUser(base, { name: "Viewer", email: `${run}_viewer@example.test` });
+const outsider = await registerCookieUser(base, { name: "Outsider", email: `${run}_outsider@example.test` });
 let checks = 0;
 const pass = name => console.log(`PASS ${++checks}: ${name}`);
 
@@ -22,8 +24,7 @@ async function request(user, path, { method = "GET", data, raw, origin = base, h
   const h = new Headers(headers);
   h.set("connection", "close");
   if (user) {
-    h.set("oai-authenticated-user-id", user.id);
-    h.set("oai-authenticated-user-email", user.email);
+    h.set("cookie", user.cookie);
   }
   if (method !== "GET" && origin) h.set("origin", origin);
   if (data !== undefined) h.set("content-type", "application/json");
@@ -31,17 +32,23 @@ async function request(user, path, { method = "GET", data, raw, origin = base, h
   if (payload) h.set("content-length", String(payload.length));
   let result;
   for (let attempt = 1; ; attempt += 1) {
-    result = await new Promise((resolve, reject) => {
-      const req = http.request(`${base}${path}`, { method, headers: Object.fromEntries(h), agent: false }, res => {
-        const chunks = [];
-        res.on("data", chunk => chunks.push(chunk));
-        res.on("end", () => resolve({ status: res.statusCode, headers: new Headers(res.headers), text: Buffer.concat(chunks).toString("utf8") }));
-        res.on("error", reject);
+    try {
+      result = await new Promise((resolve, reject) => {
+        const req = http.request(`${base}${path}`, { method, headers: Object.fromEntries(h), agent: false }, res => {
+          const chunks = [];
+          res.on("data", chunk => chunks.push(chunk));
+          res.on("end", () => resolve({ status: res.statusCode, headers: new Headers(res.headers), text: Buffer.concat(chunks).toString("utf8") }));
+          res.on("error", reject);
+        });
+        req.setTimeout(15000, () => req.destroy(new Error(`Timeout: ${method} ${path}`)));
+        req.on("error", reject);
+        req.end(payload);
       });
-      req.setTimeout(30000, () => req.destroy(new Error(`Timeout: ${method} ${path}`)));
-      req.on("error", reject);
-      req.end(payload);
-    });
+    } catch (error) {
+      const retryableErr = error && (error.code === "ETIMEDOUT" || error.code === "ECONNRESET" || /Timeout/.test(error.message || ""));
+      if (retryableErr && attempt < 4) { await new Promise(resolve => setTimeout(resolve, 400 * attempt)); continue; }
+      throw error;
+    }
     const retryable = result.status === 503 && /worker restarted/i.test(result.text);
     if (retryable && attempt < 4) { await new Promise(resolve => setTimeout(resolve, 400 * attempt)); continue; }
     break;

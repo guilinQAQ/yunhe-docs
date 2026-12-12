@@ -30,11 +30,38 @@ if not exist "dist\server\wrangler.json" (
     exit /b 1
   )
 )
-rem 结束占用 8787 的旧服务，避免端口冲突
-for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":8787" ^| findstr "LISTENING"') do taskkill /PID %%p /F >nul 2>nul
-start "云合文档-本地服务" cmd /c "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0 --port 8787"
-echo 正在启动本地服务，请稍等…
-timeout /t 10 /nobreak >nul
+rem 若 8787 已被其他进程占用则提示用户，避免误杀无关服务
+netstat -ano | findstr ":8787 " | findstr "LISTENING" >nul 2>nul
+if not errorlevel 1 (
+  echo 检测到本机 8787 端口已被占用，请先关闭已有本地服务再重新运行。
+  pause
+  exit /b 1
+)
+echo 正在启动本地生产服务并记录进程 PID…
+set "WORKER_PID="
+for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "$p = Start-Process -FilePath 'node' -ArgumentList '--import','./scripts/sites-env.mjs','./node_modules/wrangler/bin/wrangler.js','dev','--config','dist/server/wrangler.json','--local','--persist-to','.wrangler/state','--ip','127.0.0.1','--inspector-port','0','--port','8787' -PassThru -WindowStyle Minimized; $p.Id"`) do set "WORKER_PID=%%p"
+if not defined WORKER_PID (
+  echo 启动本地服务失败。
+  pause
+  exit /b 1
+)
+echo 正在等待本地服务就绪（http://127.0.0.1:8787/login）…
+set "READY=0"
+for /l %%i in (1,1,30) do (
+  powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 'http://127.0.0.1:8787/login'; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>nul
+  if not errorlevel 1 (
+    set "READY=1"
+    goto :ready
+  )
+  timeout /t 1 /nobreak >nul
+)
+:ready
+if not "%READY%"=="1" (
+  echo 本地服务在 30 秒内未就绪，正在清理进程并退出。
+  taskkill /PID %WORKER_PID% /T /F >nul 2>nul
+  pause
+  exit /b 1
+)
 echo.
 echo 正在建立临时公网隧道（Cloudflare Quick Tunnel）…
 echo 几秒后会出现 https://xxx.trycloudflare.com 形式的地址，把它发给同学即可。
@@ -43,7 +70,7 @@ echo 提醒：公网可访问期间，任何拿到地址的人都能打开并注
 echo.
 "%CF%" tunnel --url http://127.0.0.1:8787 --no-autoupdate
 echo.
-echo 公网隧道已断开，正在停止本地 8787 服务…
-for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":8787" ^| findstr "LISTENING"') do taskkill /PID %%p /F >nul 2>nul
+echo 公网隧道已断开，正在停止本次启动的本地服务（PID %WORKER_PID%）…
+taskkill /PID %WORKER_PID% /T /F >nul 2>nul
 pause
 endlocal

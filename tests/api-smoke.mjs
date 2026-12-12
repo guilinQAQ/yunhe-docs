@@ -1,36 +1,50 @@
 import assert from "node:assert/strict";
 import http from "node:http";
+import { registerCookieUser } from "./_api-auth.mjs";
 
-// Local built Worker only: production identity headers are normally supplied
-// by Sites dispatch. The development preview deliberately strips these headers.
-const base = process.argv[2] || "http://127.0.0.1:8787";
+const base = new URL(process.argv[2] || "http://127.0.0.1:8787").origin;
 assert.ok(["127.0.0.1", "localhost"].includes(new URL(base).hostname), "Run only against a local preview");
 const run = `qa_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-const person = (name) => ({ id: `${run}_${name}`, email: `${run}_${name}@example.test` });
-const alice = person("alice"), bob = person("bob"), charlie = person("charlie");
+const alice = await registerCookieUser(base, { name: "Alice", email: `${run}_alice@example.test` });
+const bob = await registerCookieUser(base, { name: "Bob", email: `${run}_bob@example.test` });
+const charlie = await registerCookieUser(base, { name: "Charlie", email: `${run}_charlie@example.test` });
 let checks = 0;
 const pass = (name) => { checks++; console.log(`PASS ${checks}: ${name}`); };
 
-async function request(user, path, { method = "GET", data, form, origin = base, headers = {}, expected = 200 } = {}) {
+async function request(user, path, options = {}, attempt = 1) {
+  const { method = "GET", data, form, origin = base, headers = {}, expected = 200 } = options;
   const h = new Headers(headers);
   h.set("connection", "close");
   if (user) {
-    h.set("oai-authenticated-user-id", user.id);
-    h.set("oai-authenticated-user-email", user.email);
+    h.set("cookie", user.cookie);
   }
   if (method !== "GET" && origin) h.set("origin", origin);
   if (data !== undefined) h.set("content-type", "application/json");
   let payload = data === undefined ? undefined : Buffer.from(JSON.stringify(data));
   if (form) { const encoded = new Response(form); h.set("content-type", encoded.headers.get("content-type")); payload = Buffer.from(await encoded.arrayBuffer()); }
   if (payload) h.set("content-length", String(payload.length));
-  const response = await new Promise((resolve, reject) => {
-    const req = http.request(`${base}${path}`, { method, headers: Object.fromEntries(h), agent: false }, res => {
-      const chunks = []; res.on("data", c => chunks.push(c)); res.on("end", () => resolve(new Response(Buffer.concat(chunks), { status: res.statusCode, headers: res.headers }))); res.on("error", reject);
+  let response;
+  try {
+    response = await new Promise((resolve, reject) => {
+      const req = http.request(`${base}${path}`, { method, headers: Object.fromEntries(h), agent: false }, res => {
+        const chunks = []; res.on("data", c => chunks.push(c)); res.on("end", () => resolve(new Response(Buffer.concat(chunks), { status: res.statusCode, headers: res.headers }))); res.on("error", reject);
+      });
+      req.setTimeout(15000, () => req.destroy(new Error(`Timeout: ${method} ${path}`)));
+      req.on("error", reject); req.end(payload);
     });
-    req.setTimeout(30000, () => req.destroy(new Error(`Timeout: ${method} ${path}`)));
-    req.on("error", reject); req.end(payload);
-  });
+  } catch (error) {
+    const retryable = error && (error.code === "ETIMEDOUT" || error.code === "ECONNRESET" || /Timeout/.test(error.message || ""));
+    if (retryable && attempt < 3) {
+      await new Promise((r) => setTimeout(r, 300 * attempt));
+      return request(user, path, options, attempt + 1);
+    }
+    throw error;
+  }
   const text = await response.text();
+  if (response.status === 503 && /worker restarted/i.test(text) && attempt < 3) {
+    await new Promise((r) => setTimeout(r, 350 * attempt));
+    return request(user, path, options, attempt + 1);
+  }
   let body;
   try { body = JSON.parse(text); } catch { body = text; }
   assert.ok([expected].flat().includes(response.status), `${method} ${path}: expected ${expected}, got ${response.status}: ${text.slice(0, 500)}`);

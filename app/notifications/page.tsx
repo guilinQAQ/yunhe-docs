@@ -32,6 +32,7 @@ export default function NotificationsPage() {
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [unauth, setUnauth] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -39,9 +40,11 @@ export default function NotificationsPage() {
       .then((result) => {
         if (!active) return;
         if (result.status === "unauth") {
+          setUnauth(true);
           setError("请先登录后查看通知。");
           return;
         }
+        setUnauth(false);
         setItems(result.notifications);
         setUnread(result.unreadCount);
         setError("");
@@ -59,11 +62,15 @@ export default function NotificationsPage() {
 
   async function markAll() {
     try {
-      await fetch("/api/notifications/read", {
+      const response = await fetch("/api/notifications/read", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ all: true }),
       });
+      if (!response.ok) {
+        setError("标记已读失败，请稍后重试。");
+        return;
+      }
       setUnread(0);
       setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt || new Date().toISOString() })));
     } catch {
@@ -100,7 +107,16 @@ export default function NotificationsPage() {
           全部已读
         </button>
       </header>
-      {error && <p className="notifications-error">{error}</p>}
+      {error && (
+        <div className="notifications-error" role="alert">
+          <span>{error}</span>
+          {unauth ? (
+            <a href="/login?return_to=%2Fnotifications" style={{ marginLeft: 12, textDecoration: "underline", fontWeight: 600 }}>
+              前往登录
+            </a>
+          ) : null}
+        </div>
+      )}
       {loading ? (
         <p className="notifications-empty">正在加载通知…</p>
       ) : items.length ? (
