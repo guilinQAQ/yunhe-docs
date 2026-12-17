@@ -4,9 +4,11 @@ import { ArrowLeft, CheckCircle2, FileText, FileUp, LoaderCircle, TriangleAlert 
 import { versionText } from "../docs/version-utils";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_JSON_CHARS = 190_000;
 
 type Stats = { paragraphs: number; headings: number; listItems: number; chars: number };
+type ImportKind = "word" | "markdown" | "text";
 
 function summarize(json: unknown): Stats {
   const stats: Stats = { paragraphs: 0, headings: 0, listItems: 0, chars: 0 };
@@ -16,7 +18,7 @@ function summarize(json: unknown): Stats {
     if (item.type === "text" && typeof item.text === "string") stats.chars += item.text.replace(/\s/g, "").length;
     if (item.type === "paragraph") stats.paragraphs += 1;
     if (item.type === "heading") stats.headings += 1;
-    if (item.type === "listItem") stats.listItems += 1;
+    if (item.type === "listItem" || item.type === "taskItem") stats.listItems += 1;
     for (const child of Array.isArray(item.content) ? item.content : []) walk(child);
   };
   walk(json);
@@ -27,6 +29,7 @@ export default function ImportForm() {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [kind, setKind] = useState<ImportKind>("word");
   const [name, setName] = useState("");
   const [content, setContent] = useState<unknown>(null);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -40,12 +43,31 @@ export default function ImportForm() {
   async function choose(selected: File | null | undefined) {
     if (!selected) return;
     setError("");
-    if (!/\.docx$/i.test(selected.name)) { setError("请选择 .docx 格式的 Word 文档（旧版 .doc 需要先另存为 .docx）。"); return; }
-    if (selected.size > MAX_FILE_BYTES) { setError("文件超过 20 MB，请先在 Word 中拆分后再导入。"); return; }
+    const extension = /\.([^.]+)$/.exec(selected.name.toLowerCase())?.[1] || "";
+    const nextKind: ImportKind | null = extension === "docx" ? "word" : extension === "md" || extension === "markdown" ? "markdown" : extension === "txt" ? "text" : null;
+    if (!nextKind) { setError("请选择 .docx、.md、.markdown 或 .txt 文件（旧版 .doc 需先另存为 .docx）。"); return; }
+    if (nextKind === "word" && selected.size > MAX_FILE_BYTES) { setError("Word 文件超过 20 MB，请先在 Word 中拆分后再导入。"); return; }
+    if (nextKind !== "word" && selected.size > MAX_TEXT_FILE_BYTES) { setError("文本文件超过 2 MB，请拆分为较小文件后再导入。"); return; }
     setFile(selected);
-    setName(selected.name.replace(/\.docx$/i, "").slice(0, 180) || "导入的文档");
+    setKind(nextKind);
+    setName(selected.name.replace(/\.(docx|md|markdown|txt)$/i, "").slice(0, 180) || "导入的文档");
     setContent(null); setStats(null); setPreview(""); setWarnings(0); setSkipped({ tables: 0, images: 0 }); setBusy(true);
     try {
+      if (nextKind !== "word") {
+        const text = await selected.text();
+        const importer = await import("./markdown-import");
+        const converted = nextKind === "markdown"
+          ? importer.markdownToTiptap(text)
+          : { json: importer.plainTextToTiptap(text), images: 0, unsupported: 0 };
+        const jsonChars = JSON.stringify(converted.json).length;
+        if (jsonChars > MAX_JSON_CHARS) throw new Error("转换后的内容过大，请拆分文件后再导入。");
+        setWarnings(converted.unsupported);
+        setSkipped({ tables: 0, images: converted.images });
+        setContent(converted.json);
+        setStats(summarize(converted.json));
+        setPreview(versionText(converted.json).slice(0, 1200));
+        return;
+      }
       const [buffer, mammothMod, coreMod, starterMod, tableMod] = await Promise.all([
         selected.arrayBuffer(),
         import("mammoth"),
@@ -71,7 +93,7 @@ export default function ImportForm() {
       setPreview(versionText(json).slice(0, 1200));
     } catch (cause) {
       setFile(null);
-      setError(cause instanceof Error ? cause.message : "无法解析这个 Word 文档，请另存为 .docx 后重试。");
+      setError(cause instanceof Error ? cause.message : "无法解析这个文件，请检查文件格式后重试。");
     } finally { setBusy(false); }
   }
 
@@ -98,7 +120,7 @@ export default function ImportForm() {
       className={"import-drop" + (dragging ? " dragging" : "")}
       role="button"
       tabIndex={0}
-      aria-label="选择或拖入 Word 文档"
+      aria-label="选择或拖入 Word、Markdown 或 TXT 文档"
       onClick={() => input.current?.click()}
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); input.current?.click(); } }}
       onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
@@ -106,9 +128,9 @@ export default function ImportForm() {
       onDrop={(event) => { event.preventDefault(); setDragging(false); void choose(event.dataTransfer.files?.[0]); }}
     >
       {busy ? <LoaderCircle size={30} className="spin" /> : <FileUp size={30} />}
-      <strong>{busy ? "正在解析 Word 文档…" : "把 .docx 文件拖到这里，或点击选择"}</strong>
-      <small>单个文件不超过 20 MB · 只支持 .docx</small>
-      <input ref={input} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden onChange={(event) => { void choose(event.target.files?.[0]); event.target.value = ""; }} />
+      <strong>{busy ? (kind === "word" ? "正在解析 Word 文档…" : "正在解析文本内容…") : "把 Word、Markdown 或 TXT 文件拖到这里，或点击选择"}</strong>
+      <small>支持 .docx / .md / .markdown / .txt · Word ≤ 20 MB，文本 ≤ 2 MB</small>
+      <input ref={input} type="file" accept=".docx,.md,.markdown,.txt,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown,text/plain" hidden onChange={(event) => { void choose(event.target.files?.[0]); event.target.value = ""; }} />
     </div>
 
     {file && !busy && <section className="import-card" aria-label="导入预览">
@@ -127,9 +149,10 @@ export default function ImportForm() {
       </div>}
       {preview && <pre className="import-preview" aria-label="导入内容预览">{preview}{preview.length >= 1200 ? "…" : ""}</pre>}
       {(warnings > 0 || skipped.images > 0) && <p className="import-warning"><TriangleAlert size={14} />
-        {skipped.images > 0
-          ? `已跳过 ${skipped.images} 张图片（图片需要导入后重新插入；表格已保留）。`
-          : `Word 中有 ${warnings} 处内容无法转换，已跳过。`}
+        {[
+          skipped.images > 0 ? `已跳过 ${skipped.images} 张图片（图片需要导入后重新插入${kind === "word" ? "；表格已保留" : ""}）。` : "",
+          warnings > 0 ? (kind === "markdown" ? `另有 ${warnings} 处原始 HTML 或暂不支持的内容已跳过。` : `Word 中有 ${warnings} 处内容无法转换，已跳过。`) : "",
+        ].filter(Boolean).join(" ")}
       </p>}
       <footer>
         <a className="import-cancel" href="/">取消</a>

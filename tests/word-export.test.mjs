@@ -221,6 +221,27 @@ try {
   assert.ok(styledXml.includes('<w:sz w:val="33"/>'), "22px 字号应折算为 33 半磅");
   assert.ok(styledXml.includes('<w:jc w:val="center"/>'), "段落对齐应导出到 Word");
   console.log("PASS 10: Word 导出保留表格、文字颜色、字号与对齐");
+
+  const rich = {
+    type: "doc",
+    content: [
+      { type: "paragraph", content: [
+        text("楷体文字", [{ type: "textStyle", attrs: { fontFamily: "KaiTi" } }]),
+        text("危险字体", [{ type: "textStyle", attrs: { fontFamily: "Arial;color:red" } }]),
+      ] },
+      { type: "taskList", content: [
+        { type: "taskItem", attrs: { checked: true }, content: [{ type: "paragraph", content: [text("已经完成")] }] },
+        { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [text("还要继续")] }] },
+      ] },
+    ],
+  };
+  const richBlob = await createDocumentDocx("字体与任务清单", rich, { fetchImage: async () => null });
+  const richXml = readZipEntries(Buffer.from(await richBlob.arrayBuffer())).get("word/document.xml").toString("utf8");
+  assert.ok(richXml.includes('w:ascii="KaiTi"'), "文字字体应写入 Word run");
+  assert.ok(!richXml.includes("color:red"), "不在白名单中的字体样式不应写入 Word");
+  assert.ok(richXml.includes("☑ ") && richXml.includes("已经完成"), "已完成任务应带勾选标记");
+  assert.ok(richXml.includes("☐ ") && richXml.includes("还要继续"), "未完成任务应带空复选框");
+  console.log("PASS 11: Word 导出保留安全字体与任务清单勾选状态");
 } finally {
   await unlink(buildPath).catch(() => {});
 }

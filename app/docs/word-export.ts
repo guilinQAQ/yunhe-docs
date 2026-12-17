@@ -40,6 +40,10 @@ export type WordExportOptions = {
 
 const FONT = "Microsoft YaHei";
 const CODE_FONT = "Consolas";
+const ALLOWED_TEXT_FONTS = new Set([
+  "Microsoft YaHei", "SimSun", "SimHei", "KaiTi", "FangSong",
+  "PingFang SC", "Songti SC", "Arial", "Georgia", "Consolas",
+]);
 const TITLE_FALLBACK = "未命名文档";
 /** 正文图片最大宽度（px），按图片节点的 width 百分比折算。 */
 const MAX_IMAGE_WIDTH = 600;
@@ -181,6 +185,8 @@ async function convertBlock(
     case "bulletList":
     case "orderedList":
       return convertList(node, context, flow);
+    case "taskList":
+      return convertTaskList(node, context, flow);
     case "codeBlock":
       return codeBlockParagraphs(node);
     case "horizontalRule":
@@ -287,6 +293,36 @@ function nextListInstance(context: ConversionContext, reference: string) {
   return next;
 }
 
+async function convertTaskList(
+  node: JSONContent,
+  context: ConversionContext,
+  flow: Flow,
+): Promise<Block[]> {
+  const blocks: Block[] = [];
+  for (const item of node.content ?? []) {
+    if (item.type !== "taskItem") {
+      blocks.push(...(await convertBlock(item, context, flow)));
+      continue;
+    }
+    const marker = new TextRun({ text: item.attrs?.checked === true ? "☑ " : "☐ " });
+    let prefixed = false;
+    for (const child of item.content ?? []) {
+      if (!prefixed && child.type === "paragraph") {
+        blocks.push(new Paragraph({
+          ...flowParagraphOptions(flow),
+          ...(paragraphAlignment(child.attrs?.textAlign) ? { alignment: paragraphAlignment(child.attrs?.textAlign)! } : {}),
+          children: [marker, ...(await inlineChildren(child.content ?? [], context))],
+        }));
+        prefixed = true;
+      } else {
+        blocks.push(...(await convertBlock(child, context, flow)));
+      }
+    }
+    if (!prefixed) blocks.push(new Paragraph({ children: [marker] }));
+  }
+  return blocks;
+}
+
 function listStart(value: unknown) {
   const start = Number(value);
   return Number.isSafeInteger(start) && start > 0 ? start : 1;
@@ -323,6 +359,7 @@ function textChildren(node: JSONContent): ParagraphChild[] {
   let href: string | null = null;
   let color: string | null = null;
   let size: number | null = null;
+  let font: string | null = null;
   let highlight: string | null = null;
   for (const mark of node.marks ?? []) {
     switch (mark.type) {
@@ -350,6 +387,8 @@ function textChildren(node: JSONContent): ParagraphChild[] {
         const fontSize = String(value?.fontSize || "");
         const match = /^(\d{1,2})px$/.exec(fontSize);
         if (match) size = Math.round(Number(match[1]) * 1.5);
+        const fontFamily = String(value?.fontFamily || "").replace(/["']/g, "").split(",")[0].trim();
+        if (ALLOWED_TEXT_FONTS.has(fontFamily)) font = fontFamily;
         break;
       }
       case "highlight": {
@@ -368,6 +407,7 @@ function textChildren(node: JSONContent): ParagraphChild[] {
     ...(underline ? { underline: {} } : {}),
     ...(strike ? { strike: true } : {}),
     ...(code ? { font: CODE_RUN_FONT, shading: { fill: "F1F3F4", type: ShadingType.CLEAR } } : {}),
+    ...(font && !code ? { font } : {}),
     ...(color ? { color } : {}),
     ...(size ? { size } : {}),
     ...(highlight ? { shading: { fill: highlight, type: ShadingType.CLEAR } } : {}),

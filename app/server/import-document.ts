@@ -1,4 +1,9 @@
 import * as Y from "yjs";
+import { getSchema } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { TableKit } from "@tiptap/extension-table";
+import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 
 // 把 Tiptap JSON（来自 mammoth 解析出的 HTML）转换成 Yjs 初始内容。
 // 只保留 StarterKit 支持的节点与常见行内格式，避免导入的文档带入未知结构。
@@ -15,8 +20,14 @@ export type ImportedNode = {
 const MAX_NODES = 8_000;
 const MAX_DEPTH = 16;
 const MAX_TEXT = 400_000;
-const BLOCKS = new Set(["paragraph", "heading", "bulletList", "orderedList", "listItem", "blockquote", "codeBlock", "horizontalRule", "hardBreak", "table", "tableRow", "tableHeader", "tableCell"]);
+const BLOCKS = new Set(["paragraph", "heading", "bulletList", "orderedList", "listItem", "taskList", "taskItem", "blockquote", "codeBlock", "horizontalRule", "hardBreak", "table", "tableRow", "tableHeader", "tableCell"]);
 const MARKS = new Set(["bold", "italic", "underline", "strike", "code", "link"]);
+const IMPORT_SCHEMA = getSchema([
+  StarterKit.configure({ undoRedo: false }),
+  TableKit.configure({ table: { resizable: false } }),
+  TaskList,
+  TaskItem.configure({ nested: true }),
+]);
 
 function fail(message: string): never { throw new ImportError(message); }
 
@@ -73,33 +84,10 @@ function cleanNode(node: unknown, depth: number, stats: { nodes: number; text: n
     }
     return { type, ...(Object.keys(attrs).length ? { attrs } : {}), content: children };
   }
+  if (type === "taskItem") {
+    return { type, attrs: { checked: source.attrs?.checked === true }, content: children };
+  }
   return { type, content: children };
-}
-
-function toYNode(node: ImportedNode): Y.XmlElement | Y.XmlText | null {
-  if (node.type === "text") {
-    const text = typeof node.text === "string" ? node.text : "";
-    if (!text) return null;
-    const attributes: Record<string, unknown> = {};
-    for (const mark of node.marks ?? []) {
-      if (mark.type === "link") attributes.link = mark.attrs ?? {};
-      else if (typeof mark.type === "string") attributes[mark.type] = {};
-    }
-    const xmlText = new Y.XmlText();
-    xmlText.insert(0, text, attributes);
-    return xmlText;
-  }
-  const element = new Y.XmlElement(String(node.type));
-  if (node.type === "heading") element.setAttribute("level", String(node.attrs?.level ?? 1));
-  if (node.type === "tableCell" || node.type === "tableHeader") {
-    for (const key of ["colspan", "rowspan"]) {
-      const value = Number(node.attrs?.[key]);
-      if (Number.isInteger(value) && value > 1) element.setAttribute(key, String(value));
-    }
-  }
-  const children = (node.content ?? []).map(toYNode).filter((child): child is Y.XmlElement | Y.XmlText => child !== null);
-  if (children.length) element.insert(0, children);
-  return element;
 }
 
 export function encodeImportUpdate(bytes: Uint8Array): string {
@@ -109,10 +97,10 @@ export function encodeImportUpdate(bytes: Uint8Array): string {
 }
 
 export function documentUpdateFromJson(content: { type: "doc"; content: ImportedNode[] }): string {
-  const doc = new Y.Doc();
-  try {
-    const nodes = content.content.map(toYNode).filter((node): node is Y.XmlElement | Y.XmlText => node !== null);
-    doc.getXmlFragment("default").insert(0, nodes);
-    return encodeImportUpdate(Y.encodeStateAsUpdate(doc));
-  } finally { doc.destroy(); }
+  // Use Tiptap's canonical Yjs serializer so attribute types and mark metadata
+  // match what the collaborative editor writes. Hand-building XmlElements can
+  // produce a document that looks fine initially but duplicates formatted
+  // paragraphs when the first subsequent edit is synced and reloaded.
+  const doc = prosemirrorJSONToYDoc(IMPORT_SCHEMA, content, "default");
+  try { return encodeImportUpdate(Y.encodeStateAsUpdate(doc)); } finally { doc.destroy(); }
 }

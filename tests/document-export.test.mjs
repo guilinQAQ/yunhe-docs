@@ -46,3 +46,17 @@ assert.ok(markdown.includes('| 列一 | 列二 |'));
 assert.ok(markdown.includes('| --- | --- |'));
 assert.ok(markdown.includes('| 值 | 30 |'));
 console.log('PASS 5: Markdown export retains headings, marks, lists, links and tables');
+
+const richDoc={type:'doc',content:[{type:'paragraph',content:[text('楷体文字',[{type:'textStyle',attrs:{fontFamily:'KaiTi'}}]),text('危险字体',[{type:'textStyle',attrs:{fontFamily:'Arial;background:url(javascript:alert(1))'}}])]},{type:'taskList',content:[{type:'taskItem',attrs:{checked:true},content:[{type:'paragraph',content:[text('已完成任务')]}]},{type:'taskItem',attrs:{checked:false},content:[{type:'paragraph',content:[text('待办任务')]}]}]}]};
+const richHtml=createDocumentHtml('新版导出',richDoc);
+assert.ok(richHtml.includes("font-family:'KaiTi'"));
+assert.ok(!richHtml.includes('javascript:alert'));
+assert.ok(richHtml.includes('<ul data-type="taskList">'));
+assert.ok(richHtml.includes('data-checked="true"'));
+assert.ok(richHtml.includes('checked>'));
+assert.ok(richHtml.includes('data-checked="false"'));
+const richMarkdown=createDocumentMarkdown('新版导出',richDoc);
+assert.ok(richMarkdown.includes('- [x] 已完成任务'));
+assert.ok(richMarkdown.includes('- [ ] 待办任务'));
+console.log('PASS 6: HTML export retains safe custom fonts and accessible task lists');
+console.log('PASS 7: Markdown export renders checked and unchecked tasks');

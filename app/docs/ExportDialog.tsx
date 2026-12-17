@@ -6,6 +6,7 @@ import {Code,FileCode,FileDown,FileText,Printer,X} from "lucide-react";
 import {createDocumentHtml,createDocumentMarkdown,exportFileName} from "./document-export";
 import "./export.css";
 import {downloadPdfJob} from "../pdf-client";
+import {createDesktopPdfBlob,hasDesktopPdfExport} from "../desktop-bridge";
 import {useDialogTrap} from "../useDialogTrap";
 
 export default function ExportDialog({editor,id,title,pending,onClose}:{editor:Editor|null;id:string;title:string;pending:number;onClose:()=>void}) {
@@ -88,6 +89,18 @@ export default function ExportDialog({editor,id,title,pending,onClose}:{editor:E
     }
   }
   async function downloadPdf(){
+    if(hasDesktopPdfExport()){
+      setError("");setStatus("正在本机生成 PDF…");setBusy("pdf");
+      try{
+        const blob=await createDesktopPdfBlob();
+        if(!blob)throw new Error("desktop bridge unavailable");
+        saveBlob(blob,exportFileName(title,"pdf"));
+        onClose();
+      }catch{
+        setError("本地 PDF 生成失败，请稍后重试，或使用下方的“打印 / 另存为 PDF”。");
+      }finally{setBusy(null);setStatus("");}
+      return;
+    }
     pdfAbort.current?.abort();
     const controller=new AbortController();
     pdfAbort.current=controller;
@@ -104,6 +117,7 @@ export default function ExportDialog({editor,id,title,pending,onClose}:{editor:E
     finally{setBusy(null);setStatus("");}
   }
   const disabled=!editor||busy!==null;
+  const localPdf=hasDesktopPdfExport();
   return <div className="doc-modal-overlay" onClick={e=>{if(e.target===e.currentTarget)onClose();}}><section ref={panel} className="doc-export-modal" role="dialog" aria-modal="true" aria-label="导出文档">
     <header><h2>导出文档</h2><button onClick={onClose} aria-label="关闭导出"><X size={20}/></button></header>
     <p>将「{title}」保存为本地副本。</p>
@@ -114,7 +128,7 @@ export default function ExportDialog({editor,id,title,pending,onClose}:{editor:E
     <button className="export-choice" disabled={disabled} onClick={()=>download("word")}><FileDown size={23}/><span><strong>Word 文档（.docx）</strong><small>{busy==="word"?"正在排版 Word…":"保留标题、列表、图片和文字格式，可用 Word 或 WPS 打开"}</small></span></button>
     <button className="export-choice" disabled={disabled} onClick={()=>download("md")}><FileCode size={23}/><span><strong>Markdown（.md）</strong><small>{busy==="md"?"正在生成 Markdown…":"保留标题、列表、引用、代码块和表格，适合博客/文档库"}</small></span></button>
     <button className="export-choice" disabled={disabled} onClick={()=>download("txt")}><FileText size={23}/><span><strong>纯文本（TXT）</strong><small>只保留文字，便于复制与归档</small></span></button>
-    <button className="export-choice" disabled={disabled} onClick={()=>void downloadPdf()}><FileDown size={23}/><span><strong>PDF 文档（服务端生成）</strong><small>{busy==="pdf"?"正在生成 PDF…":"由服务端渲染，适合直接提交或打印；图片会一起嵌入"}</small></span></button>
+    <button className="export-choice" disabled={disabled} onClick={()=>void downloadPdf()}><FileDown size={23}/><span><strong>{localPdf?"PDF 文档（本机直接生成）":"PDF 文档（服务端生成）"}</strong><small>{busy==="pdf"?"正在生成 PDF…":localPdf?"使用桌面版内置打印引擎生成，无需联网；保留排版、图片和背景色":"由服务端渲染，适合直接提交或打印；图片会一起嵌入"}</small></span></button>
     <button className="export-choice" disabled={disabled} onClick={()=>window.print()}><Printer size={23}/><span><strong>打印 / 另存为 PDF</strong><small>在浏览器打印窗口选择打印机或“另存为 PDF”，作为本地备用方案</small></span></button>
     <small className="export-footnote">导出文件是独立副本，后续协作修改不会自动更新到副本。</small>
   </section></div>;

@@ -1,5 +1,10 @@
 import type { JSONContent } from "@tiptap/core";
 
+const ALLOWED_FONT_FAMILIES = new Set([
+  "Microsoft YaHei", "SimSun", "SimHei", "KaiTi", "FangSong",
+  "PingFang SC", "Songti SC", "Arial", "Georgia", "Consolas",
+]);
+
 export function escapeHtml(text: string) {
   return text.replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]!));
 }
@@ -25,8 +30,10 @@ export function renderDocument(node: JSONContent): string {
         const styles: string[] = [];
         const color = String(mark.attrs?.color || "");
         const fontSize = String(mark.attrs?.fontSize || "");
+        const fontFamily = String(mark.attrs?.fontFamily || "").replace(/["']/g, "").split(",")[0].trim();
         if (/^#[0-9a-f]{3,8}$/i.test(color)) styles.push("color:" + color);
         if (/^\d{1,3}px$/.test(fontSize)) styles.push("font-size:" + fontSize);
+        if (ALLOWED_FONT_FAMILIES.has(fontFamily)) styles.push("font-family:'" + fontFamily + "'");
         if (styles.length) result = `<span style="${styles.join(";")}">${result}</span>`;
       }
     }
@@ -53,6 +60,11 @@ export function renderDocument(node: JSONContent): string {
     case "bulletList": return `<ul>${inner}</ul>`;
     case "orderedList": return `<ol start="${Number.isSafeInteger(node.attrs?.start) && node.attrs!.start > 0 ? node.attrs!.start : 1}">${inner}</ol>`;
     case "listItem": return `<li>${inner}</li>`;
+    case "taskList": return `<ul data-type="taskList">${inner}</ul>`;
+    case "taskItem": {
+      const checked = node.attrs?.checked === true || node.attrs?.checked === "true";
+      return `<li data-checked="${checked}"><label><input type="checkbox" disabled${checked ? " checked" : ""}></label><div>${inner}</div></li>`;
+    }
     case "blockquote": return `<blockquote>${inner}</blockquote>`;
     case "codeBlock": return `<pre><code>${inner}</code></pre>`;
     case "image": {
@@ -94,6 +106,7 @@ body{font:16px/1.9 system-ui,'Microsoft YaHei',sans-serif;color:#303c46;max-widt
 h1,h2,h3{line-height:1.5}header{border-bottom:1px solid #e3e9e6;padding-bottom:20px;margin-bottom:30px}header h1{margin:0;font-size:30px}p{margin:0 0 1em;white-space:pre-wrap}
 a{color:#267958}blockquote{border-left:3px solid #99b5a7;background:#f5f9f6;padding:8px 20px;margin:20px 0}pre{background:#f3f5f7;padding:18px;border-radius:6px;white-space:pre-wrap}code{font-family:Consolas,monospace}hr{border:0;border-top:1px solid #e1e7e4}li p{margin:.2em 0}
 table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #cfdcd5;padding:8px 10px;vertical-align:top}th{background:#f2f8f4;text-align:left}
+ul[data-type="taskList"]{list-style:none;padding-left:0;margin:16px 0}ul[data-type="taskList"]>li{display:flex;align-items:flex-start;gap:9px;margin:8px 0}ul[data-type="taskList"]>li>label{margin-top:5px}ul[data-type="taskList"]>li>div{flex:1;min-width:0}ul[data-type="taskList"]>li>div>p{margin:0 0 .45em}ul[data-type="taskList"]>li[data-checked="true"]>div{color:#738779;text-decoration:line-through}
 @media print{body{max-width:none;margin:0;padding:0;font-size:11pt}h1,h2,h3{break-after:avoid}pre,blockquote{break-inside:avoid}img{max-width:100%;height:auto}@page{margin:20mm}}
 </style></head><body><header><h1>${escapeHtml(title)}</h1></header><main>${renderDocument(document)}</main></body></html>`;
 }
@@ -163,6 +176,16 @@ function markdownBlocks(nodes: readonly JSONContent[] = [], depth = 0): string[]
         }
         out.push("");
         break;
+      case "taskList": {
+        for (const item of node.content || []) {
+          const checkbox = item.attrs?.checked === true || item.attrs?.checked === "true" ? "[x]" : "[ ]";
+          const [first, ...rest] = markdownBlocks(item.content || [], depth + 1);
+          out.push(indent + "- " + checkbox + " " + (first ?? "").trimStart().replace(/\n$/, ""));
+          if (rest.length) out.push(...rest);
+        }
+        out.push("");
+        break;
+      }
       case "orderedList": {
         let index = Math.max(1, Number(node.attrs?.start) || 1);
         for (const item of node.content || []) {

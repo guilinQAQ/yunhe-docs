@@ -1,0 +1,106 @@
+appId: com.yunhedocs.desktop
+productName: 云合文档
+copyright: Copyright © 2026 云合文档
+
+directories:
+  output: release
+  buildResources: build
+
+# Keep the app directory unpacked: the bundled Workerd executable and the
+# Wrangler/Node sidecar must be loadable as ordinary files on every platform.
+asar: false
+npmRebuild: false
+compression: normal
+artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
+electronLanguages:
+  - zh-CN
+  - en-US
+
+files:
+  - desktop/**
+  - dist/**
+  - drizzle/**
+  - scripts/d1-migrations.mjs
+  - build/icon.png
+  - package.json
+  - "!**/*.map"
+
+  # The browser UI is already bundled inside the Worker. None of the frontend
+  # libraries below are loaded by the desktop runtime, so keep them out of
+  # installers to avoid shipping ~370 MB of unused build dependencies.
+  - "!node_modules/@floating-ui/**"
+  - "!node_modules/@isaacs/**"
+  - "!node_modules/@next/**"
+  - "!node_modules/@reduxjs/**"
+  - "!node_modules/@standard-schema/**"
+  - "!node_modules/@swc/**"
+  - "!node_modules/@tiptap/**"
+  - "!node_modules/@types/**"
+  - "!node_modules/@xmldom/**"
+  - "!node_modules/{abort-controller,archiver-node,argparse,async,b4a,balanced-match,bare-events,bare-fs,bare-path,bare-stream}/**"
+  - "!node_modules/{bare-url,base64-js,baseline-browser-mapping,brace-expansion,buffer,buffer-crc32,caniuse-lite,client-only}/**"
+  - "!node_modules/{clsx,compress-commons,core-util-is,crc-32,crc32-stream,d3-array,d3-color,d3-ease,d3-format,d3-interpolate}/**"
+  - "!node_modules/{d3-path,d3-scale,d3-shape,d3-time,d3-time-format,d3-timer,decimal.js-light,devtools-protocol}/**"
+  - "!node_modules/{dingbat-to-unicode,docx,drizzle-orm,duck,es-toolkit,event-target-shim,eventemitter3,events,events-universal}/**"
+  - "!node_modules/{fast-equals,fast-fifo,fflate,graceful-fs,ieee754,immediate,immer,inherits,internmap,is-stream,isarray}/**"
+  - "!node_modules/{isomorphic.js,jszip,lib0,lie,linkifyjs,lop,lucide-react,mammoth,minimatch,mitt,nanoid,next,node-int64}/**"
+  - "!node_modules/{normalize-path,option,orderedmap,pako,parsel-js,pathe,picocolors,postcss,process,process-nextick-args}/**"
+  - "!node_modules/{prosemirror-changeset,prosemirror-commands,prosemirror-dropcursor,prosemirror-gapcursor,prosemirror-history}/**"
+  - "!node_modules/{prosemirror-inputrules,prosemirror-keymap,prosemirror-model,prosemirror-schema-list,prosemirror-state}/**"
+  - "!node_modules/{prosemirror-tables,prosemirror-transform,prosemirror-view,react,react-dom,react-redux,read-excel-file}/**"
+  - "!node_modules/{readable-stream,readdir-glob,recharts,redux,redux-thunk,reselect,rope-sequence,rxjs,safe-buffer,saxen}/**"
+  - "!node_modules/{scheduler,setimmediate,source-map-js,sprintf-js,streamx,string_decoder,styled-jsx,tar-stream,teex}/**"
+  - "!node_modules/{text-decoder,tiny-invariant,tslib,typed-query-selector,underscore,undici-types,unzipper-esm}/**"
+  - "!node_modules/{urlpattern-polyfill,use-sync-external-store,util-deprecate,victory-vendor,w3c-keyname,worker-f}/**"
+  - "!node_modules/{write-excel-file,xmlbuilder,yjs,zip-stream}/**"
+
+win:
+  executableName: YunheDocs
+  icon: build/icon.ico
+  target:
+    - nsis
+
+nsis:
+  artifactName: "YunheDocs-Setup-${version}-${arch}.${ext}"
+  oneClick: false
+  # Default to a per-user install so no administrator rights are required.
+  # build/installer.nsh redirects the default folder to an ASCII-only path
+  # because Electron may fail to launch from Unicode executable paths on
+  # some Windows installations.
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 云合文档
+  uninstallDisplayName: 云合文档
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  include: build/installer.nsh
+
+mac:
+  icon: build/icon.icns
+  category: public.app-category.productivity
+  target:
+    - dmg
+    - zip
+  artifactName: "${productName}-${version}-mac-${arch}.${ext}"
+
+dmg:
+  title: "${productName} ${version}"
+  artifactName: "${productName}-${version}-mac-${arch}.${ext}"
+
+linux:
+  executableName: yunhe-docs
+  icon: build/icons
+  category: Office
+  synopsis: 本地优先的中文协作文档与在线表格
+  description: 云合文档是一款本地优先的中文协作办公桌面应用，支持在线文档、在线表格、文件管理、历史版本、评论与共享。
+  target:
+    - AppImage
+  artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+  desktop:
+    entry:
+      Name: 云合文档
+      Comment: 团队协作空间
+      StartupWMClass: yunhe-docs

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+    />
+    <title>云合文档</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+
+      body {
+        display: grid;
+        place-items: center;
+        color: #183a2d;
+        background:
+          radial-gradient(circle at 18% 16%, rgba(93, 160, 126, 0.2), transparent 34%),
+          radial-gradient(circle at 85% 88%, rgba(226, 187, 111, 0.22), transparent 38%),
+          #f3f6ef;
+      }
+
+      .card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: min(470px, calc(100vw - 48px));
+        padding: 48px 40px 40px;
+        text-align: center;
+        background: rgba(255, 255, 255, 0.82);
+        border: 1px solid rgba(33, 92, 73, 0.1);
+        border-radius: 28px;
+        box-shadow: 0 24px 70px rgba(31, 71, 52, 0.13);
+        backdrop-filter: blur(10px);
+      }
+
+      .logo {
+        width: 92px;
+        height: 92px;
+        margin-bottom: 24px;
+        filter: drop-shadow(0 12px 18px rgba(33, 92, 73, 0.22));
+        animation: float 3s ease-in-out infinite;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 32px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+      }
+
+      .tagline {
+        margin: 10px 0 0;
+        color: #587268;
+        font-size: 14px;
+        letter-spacing: 0.12em;
+      }
+
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 34px;
+        color: #315a48;
+        font-size: 15px;
+      }
+
+      .spinner {
+        width: 18px;
+        height: 18px;
+        border: 2px solid rgba(33, 92, 73, 0.2);
+        border-top-color: #215c49;
+        border-radius: 50%;
+        animation: spin 0.9s linear infinite;
+      }
+
+      .hint {
+        margin: 14px 0 0;
+        color: #7b9086;
+        font-size: 12px;
+        line-height: 1.7;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @keyframes float {
+        0%,
+        100% {
+          transform: translateY(0);
+        }
+        50% {
+          transform: translateY(-4px);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .logo,
+        .spinner {
+          animation-duration: 2.4s;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <svg class="logo" viewBox="0 0 64 64" role="img" aria-label="云合文档图标">
+        <rect width="64" height="64" rx="18" fill="#215c49" />
+        <path
+          d="M15 29a9 9 0 0 1 9-9h10l6 7h9v17a5 5 0 0 1-5 5H20a5 5 0 0 1-5-5Z"
+          fill="#d0e9cf"
+        />
+        <path
+          d="M26 35h13m-6-6v12"
+          stroke="#215c49"
+          stroke-width="3"
+          stroke-linecap="round"
+        />
+      </svg>
+      <h1>云合文档</h1>
+      <p class="tagline">团队协作空间 · 桌面版</p>
+      <div class="status" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>正在启动本地工作区…</span>
+      </div>
+      <p class="hint">你的文档、表格和附件都保存在这台电脑上<br />首次启动可能需要几秒钟</p>
+    </main>
+  </body>
+</html>

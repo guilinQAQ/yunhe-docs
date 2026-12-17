@@ -156,3 +156,22 @@
 .comment-edit button{font-size:12px;padding:5px 12px;border-radius:6px;background:#2c8566;color:#fff}
 .comment-edit button+button{background:#eef5f0;color:#4b6558}
 .comment-edit button:disabled{opacity:.55}
+
+/* ===== 字体与任务清单 ===== */
+.format-toolbar>select.font-select{min-width:92px;max-width:112px}
+.document-prose ul[data-type="taskList"]{list-style:none;padding-left:0;margin:.8em 0}
+.document-prose ul[data-type="taskList"]>li{display:flex;align-items:flex-start;gap:9px;margin:.38em 0}
+.document-prose ul[data-type="taskList"]>li>label{flex:0 0 auto;display:inline-flex;align-items:center;margin-top:.48em;user-select:none}
+.document-prose ul[data-type="taskList"]>li>label input{width:16px;height:16px;margin:0;accent-color:#2e805d;cursor:pointer}
+.document-prose ul[data-type="taskList"]>li>div{flex:1;min-width:0}
+.document-prose ul[data-type="taskList"]>li>div>p{margin:.3em 0}
+.document-prose ul[data-type="taskList"]>li>div>p:last-child{margin-bottom:0}
+.document-prose ul[data-type="taskList"]>li[data-checked="true"]>div{color:#8a9b91;text-decoration:line-through;text-decoration-color:#a9b9ae}
+.document-prose ul[data-type="taskList"] ul[data-type="taskList"]{margin:.25em 0 0;padding-left:1.25em}
+@media(min-width:851px){
+  .format-toolbar{gap:2px;padding:7px 12px}
+  .format-toolbar button{width:30px;height:30px}
+  .format-toolbar i{margin:0 3px}
+  .format-toolbar>select{padding:0 3px}
+  .format-toolbar>select.font-select{min-width:86px;max-width:104px}
+}

@@ -11,9 +11,13 @@
 
 # Generated builds and framework state
 /dist/
+/release/
 /.next/
 /.vinext/
 /out/
+.desktop-test/
+.mobile-release-preserve/
+/ios/App/CapApp-SPM/symlinks/
 next-env.d.ts
 *.tsbuildinfo
 

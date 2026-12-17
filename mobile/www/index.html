@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#215c49" />
+    <meta name="color-scheme" content="light" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>云合文档 · 手机端</title>
+    <link rel="icon" type="image/png" href="assets/app-icon.png" />
+    <link rel="stylesheet" href="launcher.css" />
+  </head>
+  <body>
+    <div class="ambient ambient-one" aria-hidden="true"></div>
+    <div class="ambient ambient-two" aria-hidden="true"></div>
+    <main class="shell">
+      <header class="brand">
+        <img class="brand-icon" src="assets/app-icon.png" alt="云合文档" width="76" height="76" />
+        <div>
+          <p class="eyebrow">YUNHE DOCS · MOBILE</p>
+          <h1>云合文档</h1>
+          <p class="brand-subtitle">手机端 · 文档与表格随身协作</p>
+        </div>
+      </header>
+
+      <section class="hero" aria-labelledby="choose-title">
+        <div class="hero-top">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="network-status">正在确认网络状态…</span>
+        </div>
+        <h2 id="choose-title">选择要连接的云合服务</h2>
+        <p class="hero-copy">
+          账号和文档保存在你选择的服务端。手机端本身不保存文档数据库，请连接在线版，或连接与手机处于同一局域网的服务地址。
+        </p>
+
+        <div class="primary-card">
+          <div class="primary-copy">
+            <span class="service-badge">官方在线版</span>
+            <strong>打开云合文档在线协作空间</strong>
+            <span class="service-url">docs.yunhe.workers.dev</span>
+          </div>
+          <button id="online-button" class="button primary" type="button">连接在线版</button>
+        </div>
+
+        <div id="recent-region" class="recent" hidden>
+          <h3>最近连接</h3>
+          <div id="recent-list" class="recent-list"></div>
+        </div>
+        <noscript><p class="message error">需要启用 JavaScript 才能打开云合文档。</p></noscript>
+      </section>
+
+      <section class="panel" aria-labelledby="custom-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">SELF-HOSTED</p>
+            <h2 id="custom-title">连接自己的服务地址</h2>
+          </div>
+          <span class="secure-badge">仅 HTTPS 或本机/局域网 HTTP</span>
+        </div>
+        <form id="server-form" novalidate>
+          <label for="server-input">服务器地址</label>
+          <div class="input-wrap">
+            <span class="input-icon" aria-hidden="true">⌁</span>
+            <input
+              id="server-input"
+              name="server"
+              type="url"
+              inputmode="url"
+              autocomplete="url"
+              autocapitalize="none"
+              spellcheck="false"
+              placeholder="https://docs.example.com 或 http://192.168.1.10:8787"
+              aria-describedby="server-help server-message"
+            />
+          </div>
+          <p id="server-help" class="help">
+            可连接已部署的 Cloudflare Worker，或同一 Wi-Fi 下电脑上运行的云合服务。地址需指向站点根目录。
+          </p>
+          <p id="server-message" class="message" role="alert" aria-live="polite"></p>
+          <button id="custom-button" class="button secondary" type="submit">连接此服务器</button>
+        </form>
+      </section>
+
+      <section class="tips" aria-label="连接提示">
+        <h3>连接小贴士</h3>
+        <ul>
+          <li><span>01</span>手机在线版使用独立的云端账号，可在登录页注册后开始协作。</li>
+          <li><span>02</span>连接局域网时，请确认电脑服务已允许局域网访问，并放行 Windows 防火墙。</li>
+          <li><span>03</span>回到本页即可切换服务器：完全关闭并重新打开云合文档即可看到此页面。</li>
+        </ul>
+      </section>
+
+      <footer class="footer">
+        <span>云合文档 · 移动端</span>
+        <span>让每一个想法，都有下文。</span>
+      </footer>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <script src="launcher.js"></script>
+  </body>
+</html>

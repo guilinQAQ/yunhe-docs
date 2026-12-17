@@ -7,6 +7,7 @@ import {type SheetChart} from "../sheet-charts";
 import {type PivotConfig} from "../sheet-pivot";
 import {connectRealtime,type RealtimeConnection,type RealtimeStatus} from "../../realtime";
 import {downloadPdfJob} from "../../pdf-client";
+import {createDesktopPdfBlob,hasDesktopPdfExport} from "../../desktop-bridge";
 import ActionDialog, {type ActionDialogSpec} from "../../ActionDialog";
 import "../sheet.css";
 
@@ -994,6 +995,25 @@ function SheetEditor({ id }: { id: string }) {
   }, [id, pageSuffix]);
 
   async function downloadServerPdf() {
+    if (hasDesktopPdfExport()) {
+      pdfAbortRef.current?.abort();
+      setNotice("正在本机生成 PDF…");
+      try {
+        const blob = await createDesktopPdfBlob();
+        if (!blob) throw new Error("desktop bridge unavailable");
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = (title || "表格") + ".pdf";
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setNotice("PDF 已在本机生成并下载。");
+      } catch {
+        setNotice("本地 PDF 生成失败，已打开打印窗口作为备用。");
+        window.print();
+      }
+      return;
+    }
     pdfAbortRef.current?.abort();
     const controller = new AbortController();
     pdfAbortRef.current = controller;
@@ -1347,7 +1367,7 @@ function SheetEditor({ id }: { id: string }) {
       <button type="button" className="sheet-tool" onClick={() => void exportExcel()} disabled={importing} title="导出 Excel（.xlsx）"><FileSpreadsheet size={15} />导出 Excel</button>
       <button type="button" className="sheet-tool" onClick={() => downloadSheetCsvPure(meta.name, cols, rows, cells)} disabled={importing} title="导出 CSV"><Download size={15} />导出 CSV</button>
       <button type="button" className="sheet-tool" onClick={() => window.print()} title="打印当前表格，或在打印窗口选择“另存为 PDF”"><Printer size={15} />打印</button>
-      <button type="button" className="sheet-tool" onClick={() => void downloadServerPdf()} title="服务端生成 PDF（当前工作表）"><Download size={15} />导出 PDF</button>
+      <button type="button" className="sheet-tool" onClick={() => void downloadServerPdf()} title={hasDesktopPdfExport()?"使用桌面版本机引擎生成当前工作表的 PDF":"服务端生成 PDF（当前工作表）"}><Download size={15} />导出 PDF</button>
       <span className="sheet-size">{cols} 列 × {rows} 行</span>
       <span className="sheet-tool-sep" aria-hidden="true" />
       <div className="sheet-format-group" role="group" aria-label="单元格格式">

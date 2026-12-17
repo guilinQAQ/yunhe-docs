@@ -41,7 +41,7 @@ check("段落与标题转换后结构与文字一致", () => {
   const children = document.getXmlFragment("default").toArray();
   assert.equal(children.length, 3);
   assert.equal(children[1].nodeName, "heading");
-  assert.equal(children[1].getAttribute("level"), "2");
+  assert.equal(children[1].getAttribute("level"), 2);
   assert.equal(textOf(document.getXmlFragment("default")), "第一段\n小节标题\n第二段");
   document.destroy();
 });
@@ -56,9 +56,11 @@ check("行内格式与安全链接被保留", () => {
   const paragraphNode = document.getXmlFragment("default").get(0);
   const delta = paragraphNode.toArray().flatMap(node => node.toDelta());
   assert.deepEqual(delta[0].attributes, { bold: {} });
-  assert.deepEqual(delta[1].attributes, { link: { href: "https://example.com/" } });
-  assert.equal(delta[2].attributes, undefined, "不安全链接必须被丢弃");
-  assert.equal(delta[3].attributes, undefined, "未知格式必须被丢弃");
+  assert.equal(delta[1].attributes.link.href, "https://example.com/");
+  assert.equal(delta[1].attributes.link.target, "_blank");
+  assert.equal(delta[1].attributes.link.rel, "noopener noreferrer nofollow");
+  assert.equal(delta.map(item => item.insert).join(""), "加粗链接危险未知格式");
+  assert.equal(delta[2].attributes, undefined, "不安全链接与未知格式必须被丢弃");
   document.destroy();
 });
 
@@ -89,8 +91,8 @@ check("空段落与空文档安全", () => {
 check("标题层级被限制在 1–3", () => {
   const document = build(doc(heading("很大的标题", 9), heading("没有层级", 0)));
   const children = document.getXmlFragment("default").toArray();
-  assert.equal(children[0].getAttribute("level"), "3");
-  assert.equal(children[1].getAttribute("level"), "1");
+  assert.equal(children[0].getAttribute("level"), 3);
+  assert.equal(children[1].getAttribute("level"), 1);
   document.destroy();
 });
 
@@ -100,7 +102,25 @@ check("表格节点被接受", () => {
   assert.equal(table.nodeName, "table");
   assert.equal(table.toArray()[0].nodeName, "tableRow");
   assert.equal(table.toArray()[0].toArray()[0].nodeName, "tableHeader");
-  assert.equal(table.toArray()[0].toArray()[0].getAttribute("colspan"), "2");
+  assert.equal(table.toArray()[0].toArray()[0].getAttribute("colspan"), 2);
+  document.destroy();
+});
+
+check("任务清单节点与勾选状态被保留", () => {
+  const document = build(doc({
+    type: "taskList",
+    content: [
+      { type: "taskItem", attrs: { checked: true }, content: [paragraph(text("已经完成"))] },
+      { type: "taskItem", attrs: { checked: false, unexpected: "ignored" }, content: [paragraph(text("还要继续"))] },
+    ],
+  }));
+  const taskList = document.getXmlFragment("default").toArray()[0];
+  assert.equal(taskList.nodeName, "taskList");
+  assert.equal(taskList.length, 2);
+  assert.equal(taskList.get(0).nodeName, "taskItem");
+  assert.equal(taskList.get(0).getAttribute("checked"), true);
+  assert.equal(taskList.get(1).getAttribute("checked"), false);
+  assert.equal(textOf(taskList), "已经完成\n还要继续");
   document.destroy();
 });
 
