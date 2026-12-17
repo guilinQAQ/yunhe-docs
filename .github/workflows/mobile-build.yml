@@ -39,7 +39,9 @@ jobs:
 
       - name: Build installable debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        # Run through bash so a Windows checkout without the executable bit
+        # still works; the repository also tracks gradlew as 100755.
+        run: bash ./gradlew assembleDebug --no-daemon
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
